@@ -14,14 +14,16 @@ The linked printer displays a miniature of the current job. In this demo, the pr
 
 ## Build with Nooken
 
-From a Nooken source checkout on Linux or WSL, point the launcher at this repository's `plugins` directory and select Snapmaker.
+From a Nooken 1.6.2 or later source checkout on Linux or WSL, point the launcher at this repository's `plugins` directory and select Snapmaker.
 
 ```sh
 NOOKEN_PLUGIN_SOURCE=/absolute/path/to/nooken-snapmaker-u1-plugin/plugins \
   NOOKEN_EXTERNAL_PLUGINS=snapmaker bash scripts/launch/linux.sh
 ```
 
-In Nooken, open **Settings → Integrations → Plugins → Snapmaker U1**. Enable the plugin and pair your printer using its LAN IPv4 address. The Moonraker port defaults to `7125`.
+In Nooken, open **Settings → Integrations → Plugins → Snapmaker U1** and enable the plugin. Enter the printer’s local IPv4 address and select **Save & test connection**. The Moonraker port defaults to `7125`. To specify a different port, enter an address like `192.168.1.50:7126`. Edit or remove the saved connection under **Settings → Integrations → Devices**.
+
+The plugin declares `local_network` to connect to the printer at the IP address and port you save, and `hud` to show print status on the island.
 
 ## Try a simulated job
 
