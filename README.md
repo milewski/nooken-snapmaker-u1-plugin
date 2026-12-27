@@ -2,15 +2,15 @@
 
 Follow a Snapmaker U1 print from the island. The HUD widget shows the job name, progress, and active spool. Open the paired printer to see temperatures, layer counts, and available camera frames.
 
-![Snapmaker U1 on the island with its print status widget visible in the HUD](docs/media/snapmaker-u1-in-game.webp)
+![Snapmaker U1 beside a character on the island](docs/media/snapmaker-u1-in-game.webp "A simulated print on the island, with progress in the lower-left HUD")
 
 ## A print in progress
 
-The linked printer displays a miniature of the current job as the print advances. These captures show the simulated **Toadstool cottage** job running in Nooken.
+The linked printer displays a miniature of the current job. In this demo, the printer is making a **Toadstool cottage**.
 
-![The Snapmaker U1 widget showing Toadstool cottage printing at 68 percent](docs/media/snapmaker-u1-widget.png)
+![The Snapmaker U1 widget showing the active spool, camera button, and progress bar](docs/media/snapmaker-u1-widget.png "Toadstool cottage at 68% in the printer HUD")
 
-[Watch the in-game simulation](docs/media/snapmaker-u1-simulation.mp4)
+[Watch the camera orbit the printer as the job finishes](docs/media/snapmaker-u1-simulation.mp4)
 
 ## Build with Nooken
 
@@ -31,14 +31,12 @@ Run the demo in the same Linux or WSL environment as Nooken. Pair `127.0.0.1:712
 python3 demo/moonraker.py
 ```
 
-![The linked Snapmaker U1 printer and its miniature in Nooken](docs/media/snapmaker-u1-printer.webp)
-
 ## Source layout
 
 - [Godot extension](plugins/snapmaker/) includes the HUD widget, printer views, model preview and runtime manifest. Nooken stages it using the runtime ID `puffin.snapmaker`.
 - [Native bridge](platform/bridge/src/plugins/snapmaker/) contains the Moonraker status adapter and print model loader. Nooken's source build supplies the host interfaces.
 - [Model sources](assets/snapmaker/) include the Blender file and export instructions for the print platform.
 - [Print simulator](demo/moonraker.py) serves read-only sample status and preview data over loopback.
-- [Marketplace manifest](plugin.json) supplies the listing metadata and gallery for this GitHub repository.
+- [Marketplace manifest](plugin.json) supplies the listing metadata, in-game badge and gallery for this GitHub repository.
 
 Extracted from [Nooken revision `3100deee`](https://github.com/nooken-dev/nooken/tree/3100deeeed68eb0d347c080545818f4861ef975e/plugins/snapmaker).

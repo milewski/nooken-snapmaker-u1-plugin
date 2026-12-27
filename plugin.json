@@ -6,6 +6,7 @@
   "category": "tools",
   "min_game_version": "1.1.0",
   "permissions": ["printer_status", "hud"],
+  "icon": "docs/media/snapmaker-u1-icon.png",
   "media": [
     {
       "type": "image",
@@ -25,8 +26,8 @@
     {
       "type": "video",
       "path": "docs/media/snapmaker-u1-simulation.mp4",
-      "poster": "docs/media/snapmaker-u1-in-game.webp",
-      "caption": "Watch a simulated print progress and complete in Nooken"
+      "poster": "docs/media/snapmaker-u1-orbit-poster.webp",
+      "caption": "The camera orbits the printer as a simulated job finishes"
     },
     {
       "type": "image",
