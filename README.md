@@ -23,7 +23,7 @@ NOOKEN_PLUGIN_SOURCE=/absolute/path/to/nooken-snapmaker-u1-plugin/plugins \
 
 In Nooken, open **Settings → Integrations → Plugins → Snapmaker U1** and enable the plugin. Enter the printer’s local IPv4 address and select **Save & test connection**. The Moonraker port defaults to `7125`. To specify a different port, enter an address like `192.168.1.50:7126`. Edit or remove the saved connection under **Settings → Integrations → Devices**.
 
-The plugin declares `local_network` to connect to the printer at the IP address and port you save, and `hud` to show print status on the island.
+The plugin declares `local_network` to connect to the printer at the IP address and port you save. Print status appears in the island HUD.
 
 ## Try a simulated job
 
