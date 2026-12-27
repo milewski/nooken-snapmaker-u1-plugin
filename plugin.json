@@ -9,13 +9,29 @@
   "media": [
     {
       "type": "image",
-      "path": "docs/ui-preview/assets/printer-portrait.webp",
-      "caption": "Snapmaker U1 printer"
+      "path": "docs/media/snapmaker-u1-cover.jpg",
+      "caption": "Snapmaker U1 for Nooken"
     },
     {
       "type": "image",
-      "path": "docs/ui-preview/assets/printer-camera.webp",
-      "caption": "Inside the Snapmaker U1 print chamber"
+      "path": "docs/media/snapmaker-u1-in-game.webp",
+      "caption": "A simulated print on the island, with progress in the HUD"
+    },
+    {
+      "type": "image",
+      "path": "docs/media/snapmaker-u1-widget.png",
+      "caption": "The in-game widget shows the job, print progress, and active spool"
+    },
+    {
+      "type": "video",
+      "path": "docs/media/snapmaker-u1-simulation.mp4",
+      "poster": "docs/media/snapmaker-u1-in-game.webp",
+      "caption": "Watch a simulated print progress and complete in Nooken"
+    },
+    {
+      "type": "image",
+      "path": "docs/media/snapmaker-u1-printer.webp",
+      "caption": "A close-up of the linked printer and its miniature print"
     }
   ]
 }
