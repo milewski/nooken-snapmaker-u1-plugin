@@ -1,10 +1,10 @@
 {
   "id": "milewski.nooken-snapmaker-u1-plugin",
   "name": "Snapmaker U1",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "See print progress, temperatures, and camera previews from a paired Snapmaker U1 in Nooken.",
   "category": "tools",
-  "min_game_version": "1.6.2",
+  "min_game_version": "1.8.1",
   "permissions": ["local_network"],
   "icon": "docs/media/snapmaker-u1-icon.png",
   "media": [

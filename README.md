@@ -14,7 +14,7 @@ The linked printer displays a miniature of the current job. In this demo, the pr
 
 ## Build with Nooken
 
-From a Nooken 1.6.2 or later source checkout on Linux or WSL, point the launcher at this repository's `plugins` directory and select Snapmaker.
+From a Nooken source checkout on Linux or WSL, point the launcher at this repository's `plugins` directory and select Snapmaker. Use Nooken 1.8.1 from [revision `1c3f5bea`](https://github.com/nooken-dev/nooken/commit/1c3f5bea) or later.
 
 ```sh
 NOOKEN_PLUGIN_SOURCE=/absolute/path/to/nooken-snapmaker-u1-plugin/plugins \
@@ -35,7 +35,7 @@ python3 demo/moonraker.py
 
 ## Source layout
 
-- [Godot extension](plugins/snapmaker/) includes the HUD widget, printer views, model preview and runtime manifest. Nooken stages it using the runtime ID `puffin.snapmaker`.
+- [Godot extension](plugins/snapmaker/) includes the HUD widget, printer views, model preview and runtime manifest. Nooken stages it using the runtime ID `nooken.snapmaker`.
 - [Native bridge](platform/bridge/src/plugins/snapmaker/) contains the Moonraker status adapter and print model loader. Nooken's source build supplies the host interfaces.
 - [Model sources](assets/snapmaker/) include the Blender file and export instructions for the print platform.
 - [Print simulator](demo/moonraker.py) serves read-only sample status and preview data over loopback.
