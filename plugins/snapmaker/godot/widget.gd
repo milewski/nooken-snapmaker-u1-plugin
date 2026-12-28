@@ -37,7 +37,7 @@ var _themed := false
 var _show_controls := true
 
 
-func attach(app, status: Status, module_path: String) -> Button:
+func attach(app, status: Status) -> Button:
     _app = app
     _status = status
     _card = app.ui.widgets.create_card("printer", "Printer", _open, _height_for)
@@ -70,7 +70,7 @@ func attach(app, status: Status, module_path: String) -> Button:
     _extra = U.trim(U.txt(_summary, "", U.CAPTION, MUTED))
     _extra.name = "PrinterWidgetDetail"
     add_child(_detail_guest)
-    _detail_guest.setup(module_path)
+    _detail_guest.setup()
     _detail_guest.changed.connect(_apply_guest_detail)
 
     _app.ui.widgets.presentation_changed.connect(_adapt)

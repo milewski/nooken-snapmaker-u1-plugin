@@ -4,19 +4,17 @@ signal changed(text: String)
 
 const Package := preload("res://plugins/host/package.gd")
 const Reading := preload("res://plugins/external/snapmaker/reading.gd")
+const MODULE := preload("res://plugins/external/snapmaker/status_module.tres")
 
 var _runtime: RefCounted
-var _module: PackedByteArray
 var _snapshot := ""
 var _sequence := 0
 var _text: Variant
 
 
-func setup(path: String) -> void:
+func setup() -> void:
     set_process(false)
-    if not ClassDB.class_exists("NookenPluginRuntime"): return
-    _module = FileAccess.get_file_as_bytes(path)
-    if not _module.is_empty():
+    if ClassDB.class_exists("NookenPluginRuntime") and not MODULE.bytecode.is_empty():
         _runtime = ClassDB.instantiate("NookenPluginRuntime")
 
 
@@ -41,7 +39,7 @@ func update(reading: Reading) -> Variant:
 
 func _submit() -> void:
     var event := {"api": Package.API, "event": "local_response", "data": {"body": _snapshot}}
-    if _runtime.submit(_sequence, _module, JSON.stringify(event)):
+    if _runtime.submit(_sequence, MODULE.bytecode, JSON.stringify(event)):
         set_process(true)
     else:
         _snapshot = ""
