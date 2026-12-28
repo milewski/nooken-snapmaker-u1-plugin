@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="/icon.png">
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+  <title>Snapmaker U1 · Nooken</title>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="identity"><img src="/icon.png" width="48" height="48" alt=""><h1>Snapmaker U1</h1></div>
+      <output id="connection" aria-live="polite">Connecting</output>
+    </header>
+    <section class="printers" aria-label="Printers">
+      <div id="saved" hidden>
+        <label for="printer">Printer</label>
+        <div class="controls"><select id="printer"></select><button id="forget" type="button" class="secondary">Forget</button></div>
+      </div>
+      <form id="pair">
+        <label for="address">Pair a printer</label>
+        <div class="controls">
+          <input id="address" list="suggestions" type="text" placeholder="192.168.1.42" maxlength="24" required autocomplete="off" spellcheck="false">
+          <datalist id="suggestions"></datalist>
+          <button type="submit">Pair</button>
+        </div>
+      </form>
+      <p id="message" role="status" hidden></p>
+    </section>
+    <div id="readings" hidden>
+      <div class="views">
+        <section class="panel job">
+          <h2>Print job</h2>
+          <div class="job-title">
+            <img id="thumbnail" alt="Sliced model preview" hidden>
+            <div><p id="job-name">No print selected</p><p id="job-state"></p></div>
+          </div>
+          <div class="progress-row"><progress id="progress" max="100" aria-label="Print progress"></progress><output id="percent"></output></div>
+          <dl class="job-stats">
+            <div><dt>Layer</dt><dd id="layer"></dd></div>
+            <div><dt>Elapsed</dt><dd id="elapsed"></dd></div>
+            <div><dt>Remaining</dt><dd id="remaining"></dd></div>
+            <div><dt>Bed</dt><dd id="bed"></dd></div>
+            <div><dt>Speed</dt><dd id="speed"></dd></div>
+            <div><dt>Toolhead XYZ</dt><dd id="position"></dd></div>
+          </dl>
+        </section>
+        <section class="panel camera">
+          <div class="section-heading"><h2>Camera</h2><button id="toggle-camera" type="button" class="secondary" aria-pressed="false">Start</button></div>
+          <div class="video"><img id="camera" alt="Live frame from the printer camera" hidden><p id="camera-message">Camera paused</p></div>
+        </section>
+      </div>
+      <section class="panel filament">
+        <h2>Filament and hotends</h2>
+        <div id="tools"></div>
+      </section>
+    </div>
+    <footer>Printer monitoring for Nooken</footer>
+  </main>
+</body>
+</html>

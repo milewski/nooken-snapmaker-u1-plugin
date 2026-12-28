@@ -1,0 +1,4 @@
+/target/
+/companion/target/
+/plugins/snapmaker/guest/target/
+__pycache__/

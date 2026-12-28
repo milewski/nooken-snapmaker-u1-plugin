@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A loopback Moonraker fixture for demonstrating the Nooken printer widget."""
+"""A loopback Moonraker fixture for demonstrating the Snapmaker U1 companion."""
 
 import argparse
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -61,6 +61,7 @@ def main() -> None:
         parser.error("Use a valid port and a positive print duration.")
 
     thumbnail = Path(__file__).with_name("toadstool.png").read_bytes()
+    camera = Path(__file__).with_name("camera.jpg").read_bytes()
     started = time.monotonic()
 
     class Handler(BaseHTTPRequestHandler):
@@ -91,11 +92,13 @@ def main() -> None:
                 })
             elif target.path == f"/server/files/gcodes/{THUMBNAIL}":
                 self.send_body("image/png", thumbnail)
+            elif target.path == "/server/files/camera/monitor.jpg":
+                self.send_body("image/jpeg", camera)
             else:
                 self.send_error(404)
 
     with HTTPServer(("127.0.0.1", args.port), Handler) as server:
-        print(f"Pair the demo printer in Nooken at 127.0.0.1:{server.server_port}", flush=True)
+        print(f"Pair the demo printer at 127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
