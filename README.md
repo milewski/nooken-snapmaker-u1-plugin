@@ -6,7 +6,7 @@ Keep an eye on your Snapmaker U1 while you’re on the island. The HUD shows wha
 
 ## Install
 
-Open [Snapmaker U1 in the Nooken plugin catalog](https://plugins.nooken.dev/milewski/nooken-snapmaker-u1-plugin) and choose **Install in Nooken**. If it’s already listed under **Settings → Integrations → Plugins**, select **Enable** there.
+Open [Snapmaker U1 in the Nooken plugin catalog](https://plugins.nooken.dev/milewski/nooken-snapmaker-u1-plugin) for plugin details. In Nooken, open **Settings → Integrations → Plugins → Browse plugins** and search for **Snapmaker U1**. If it’s already listed under **Settings → Integrations → Plugins**, select **Enable** there.
 
 If you installed Nooken on Linux or WSL, launch it once before using the terminal command.
 
