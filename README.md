@@ -6,12 +6,12 @@ Keep an eye on your Snapmaker U1 while you’re on the island. The HUD shows wha
 
 ## Install
 
-Open [Snapmaker U1 in the Nooken plugin catalog](https://plugins.nooken.dev/plugin/?slug=milewski-nooken-snapmaker-u1-plugin) and choose **Install in Nooken**. If it’s already listed under **Settings → Integrations → Plugins**, select **Enable** there.
+Open [Snapmaker U1 in the Nooken plugin catalog](https://plugins.nooken.dev/milewski/nooken-snapmaker-u1-plugin) and choose **Install in Nooken**. If it’s already listed under **Settings → Integrations → Plugins**, select **Enable** there.
 
 If you installed Nooken on Linux or WSL, launch it once before using the terminal command.
 
 ```sh
-nooken plugin install milewski-nooken-snapmaker-u1-plugin
+nooken plugin install nooken-snapmaker-u1-plugin
 ```
 
 ## Pair your printer
