@@ -1,0 +1,361 @@
+mod printer;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+
+const MANIFEST: &str = include_str!("../../plugin.json");
+const DASHBOARD: &str = include_str!("../web/dashboard.html");
+const STYLE: &str = include_str!("../web/dashboard.css");
+const SCRIPT: &str = include_str!("../web/dashboard.js");
+const ICON: &[u8] = include_bytes!("../../docs/media/snapmaker-u1-icon.png");
+const TOOLS: [&str; 4] = ["extruder", "extruder1", "extruder2", "extruder3"];
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+struct Preferences {
+    hosts: Vec<String>,
+    selected: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum Change {
+    Pair { host: String },
+    Select { host: String },
+    Forget { host: String },
+}
+
+#[derive(Default)]
+struct State {
+    preferences: Preferences,
+    reading: Option<Result<Value, String>>,
+    generation: u64,
+}
+
+struct App {
+    root: PathBuf,
+    authority: String,
+    state: Mutex<State>,
+    suggestions: Vec<Value>,
+}
+
+impl State {
+    fn connection(&self) -> &'static str {
+        match (&self.preferences.selected, &self.reading) {
+            (None, _) => "unpaired",
+            (_, None) => "connecting",
+            (_, Some(Err(_))) => "offline",
+            (_, Some(Ok(_))) => "ready",
+        }
+    }
+
+    fn status(&self) -> Value {
+        let Some(Ok(reading)) = &self.reading else {
+            return json!({"state": self.connection()});
+        };
+        let layer = |key: &str| {
+            reading[key]
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
+        };
+        let printer_state = match reading["state"].as_str() {
+            Some(
+                value @ ("printing" | "paused" | "complete" | "error" | "cancelled" | "not ready"),
+            ) => value,
+            _ => "standby",
+        };
+        let extruder = reading["head"]["extruder"].as_str();
+        json!({
+            "state": "ready",
+            "printer_state": printer_state,
+            "progress": reading["progress"].as_f64().map(|value| (value * 100.).round() as u8),
+            "layer": layer("layer"),
+            "layers": layer("layers").filter(|value| *value > 0),
+            "tool": TOOLS.iter().position(|name| Some(*name) == extruder),
+            "bed": reading["bed"]["temperature"].as_f64().map(|value| value.round() as i16),
+        })
+    }
+
+    fn dashboard(&self, suggestions: &[Value]) -> Value {
+        let mut reading = self
+            .reading
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .cloned();
+        if let Some(model) = reading
+            .as_mut()
+            .and_then(|reading| reading["model"].as_object_mut())
+        {
+            let has_thumbnail = model.remove("image").is_some_and(|image| image.is_string());
+            model.insert("thumbnail".into(), json!(has_thumbnail));
+        }
+        let error = self
+            .reading
+            .as_ref()
+            .and_then(|result| result.as_ref().err());
+        json!({
+            "connection": self.connection(),
+            "preferences": self.preferences,
+            "suggestions": suggestions,
+            "reading": reading,
+            "error": error,
+        })
+    }
+}
+
+impl App {
+    fn change(&self, change: Change) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        let mut preferences = state.preferences.clone();
+        match change {
+            Change::Pair { host } => {
+                let base = printer::base_url(&host)?;
+                let host = format!(
+                    "{}:{}",
+                    base.host_str().unwrap(),
+                    base.port_or_known_default().unwrap()
+                );
+                if host == self.authority {
+                    return Err("Enter the printer address from its network settings.".into());
+                }
+                if !preferences.hosts.contains(&host) {
+                    if preferences.hosts.len() == 16 {
+                        return Err("Forget a saved printer before adding another.".into());
+                    }
+                    preferences.hosts.push(host.clone());
+                }
+                preferences.selected = Some(host);
+            }
+            Change::Select { host } => {
+                if !preferences.hosts.contains(&host) {
+                    return Err("Choose a saved printer.".into());
+                }
+                preferences.selected = Some(host);
+            }
+            Change::Forget { host } => {
+                preferences.hosts.retain(|saved| saved != &host);
+                if preferences.selected.as_ref() == Some(&host) {
+                    preferences.selected = preferences.hosts.first().cloned();
+                }
+            }
+        }
+        self.save(&preferences).map_err(|err| {
+            eprintln!("Could not save printer settings: {err}");
+            "Could not save printer settings.".to_owned()
+        })?;
+        if state.preferences.selected != preferences.selected {
+            state.generation += 1;
+            state.reading = None;
+        }
+        state.preferences = preferences;
+        Ok(())
+    }
+
+    fn save(&self, preferences: &Preferences) -> io::Result<()> {
+        let temporary = self.root.join("printers.tmp");
+        fs::write(&temporary, serde_json::to_vec_pretty(preferences)?)?;
+        fs::rename(temporary, self.root.join("printers.json"))
+    }
+
+    fn poll(&self) {
+        loop {
+            let (selected, generation) = {
+                let state = self.state.lock().unwrap();
+                (state.preferences.selected.clone(), state.generation)
+            };
+            if let Some(host) = selected {
+                let result = printer::query(&self.root, &host);
+                let mut state = self.state.lock().unwrap();
+                if state.generation == generation {
+                    state.reading = Some(result);
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+
+    fn handle(&self, mut request: Request) {
+        let header = |name: &'static str| {
+            request
+                .headers()
+                .iter()
+                .find(|header| header.field.equiv(name))
+                .map(|header| header.value.as_str())
+        };
+        let method = request.method();
+        let origin = format!("http://{}", self.authority);
+        if header("Host") != Some(self.authority.as_str())
+            || (*method == Method::Post && header("Origin") != Some(origin.as_str()))
+        {
+            respond(
+                request,
+                403,
+                "text/plain; charset=utf-8",
+                b"Open the companion at its loopback address.".to_vec(),
+            );
+            return;
+        }
+        let path = request.url().split('?').next().unwrap_or("");
+        let (code, content_type, content) = match (method, path) {
+            (&Method::Get, "/dashboard" | "/") => (
+                200,
+                "text/html; charset=utf-8",
+                DASHBOARD.as_bytes().to_vec(),
+            ),
+            (&Method::Get, "/dashboard.css") => {
+                (200, "text/css; charset=utf-8", STYLE.as_bytes().to_vec())
+            }
+            (&Method::Get, "/dashboard.js") => (
+                200,
+                "text/javascript; charset=utf-8",
+                SCRIPT.as_bytes().to_vec(),
+            ),
+            (&Method::Get, "/icon.png") => (200, "image/png", ICON.to_vec()),
+            (&Method::Get, "/status") => json_response(200, self.state.lock().unwrap().status()),
+            (&Method::Get, "/readings") => {
+                json_response(200, self.state.lock().unwrap().dashboard(&self.suggestions))
+            }
+            (&Method::Get, "/thumbnail") => {
+                let image = {
+                    let state = self.state.lock().unwrap();
+                    state
+                        .reading
+                        .as_ref()
+                        .and_then(|result| result.as_ref().ok())
+                        .and_then(|reading| reading["model"]["image"].as_str())
+                        .map(PathBuf::from)
+                };
+                image_response("image/png", image.and_then(|path| fs::read(path).ok()))
+            }
+            (&Method::Get, "/camera") => {
+                let (host, generation) = {
+                    let state = self.state.lock().unwrap();
+                    (state.preferences.selected.clone(), state.generation)
+                };
+                let image = host.and_then(|host| printer::camera(&host).ok());
+                let current = self.state.lock().unwrap().generation == generation;
+                image_response("image/jpeg", image.filter(|_| current))
+            }
+            (&Method::Post, "/printers") => {
+                if !request.body_length().is_some_and(|length| length <= 4096) {
+                    json_response(413, json!({"error":"Printer settings are too large."}))
+                } else {
+                    let mut data = Vec::new();
+                    let change = request
+                        .as_reader()
+                        .take(4096)
+                        .read_to_end(&mut data)
+                        .ok()
+                        .and_then(|_| serde_json::from_slice::<Change>(&data).ok());
+                    match change.map(|change| self.change(change)) {
+                        Some(Ok(())) => json_response(200, json!({"saved":true})),
+                        Some(Err(error)) => json_response(400, json!({"error":error})),
+                        None => json_response(400, json!({"error":"Invalid printer settings."})),
+                    }
+                }
+            }
+            _ => (404, "text/plain; charset=utf-8", b"Not found.".to_vec()),
+        };
+        respond(request, code, content_type, content);
+    }
+}
+
+fn image_response(
+    content_type: &'static str,
+    image: Option<Vec<u8>>,
+) -> (u16, &'static str, Vec<u8>) {
+    image.map_or_else(
+        || (404, content_type, Vec::new()),
+        |bytes| (200, content_type, bytes),
+    )
+}
+
+fn json_response(code: u16, value: Value) -> (u16, &'static str, Vec<u8>) {
+    (code, "application/json", value.to_string().into_bytes())
+}
+
+fn respond(request: Request, code: u16, content_type: &str, content: Vec<u8>) {
+    let mut response = Response::from_data(content).with_status_code(StatusCode(code));
+    for (name, value) in [
+        ("Content-Type", content_type),
+        ("Cache-Control", "no-store"),
+        ("X-Content-Type-Options", "nosniff"),
+        (
+            "Content-Security-Policy",
+            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; style-src-attr 'unsafe-inline'",
+        ),
+    ] {
+        response.add_header(Header::from_bytes(name, value).unwrap());
+    }
+    let _ = request.respond(response);
+}
+
+fn load_preferences(root: &Path) -> io::Result<Preferences> {
+    match fs::read(root.join("printers.json")) {
+        Ok(data) => Ok(serde_json::from_slice(&data)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Preferences::default()),
+        Err(error) => Err(error),
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let manifest: Value = serde_json::from_str(MANIFEST)?;
+    let mut port = u16::try_from(manifest["local_service"]["port"].as_u64().unwrap())?;
+    let mut root = dirs::config_dir()
+        .ok_or("No configuration directory. Use --data-dir.")?
+        .join("nooken-snapmaker-u1");
+    let mut printer = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(option) = args.next() {
+        match option.as_str() {
+            "--help" | "-h" => {
+                println!(
+                    "snapmaker-u1-companion [--printer IP[:PORT]] [--port PORT] [--data-dir DIRECTORY]"
+                );
+                return Ok(());
+            }
+            "--version" => {
+                println!("snapmaker-u1-companion {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            "--port" => port = args.next().ok_or("Missing port")?.parse()?,
+            "--data-dir" => root = PathBuf::from(args.next().ok_or("Missing data directory")?),
+            "--printer" => printer = Some(args.next().ok_or("Missing printer address")?),
+            _ => return Err(format!("Unknown option: {option}").into()),
+        }
+    }
+    let server = Arc::new(Server::http(("127.0.0.1", port))?);
+    let authority = server.server_addr().to_string();
+    fs::create_dir_all(&root)?;
+    let app = Arc::new(App {
+        authority,
+        state: Mutex::new(State {
+            preferences: load_preferences(&root)?,
+            ..State::default()
+        }),
+        root,
+        suggestions: printer::known(),
+    });
+    if let Some(host) = printer {
+        app.change(Change::Pair { host })?;
+    }
+    let poller = Arc::clone(&app);
+    std::thread::spawn(move || poller.poll());
+    println!("Snapmaker U1 dashboard: http://{}/dashboard", app.authority);
+    // Keep status and settings responsive while a slow printer serves a camera frame.
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for request in server.incoming_requests() {
+                    app.handle(request);
+                }
+            });
+        }
+    });
+    Ok(())
+}

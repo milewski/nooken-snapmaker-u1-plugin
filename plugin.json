@@ -1,38 +1,48 @@
 {
   "id": "milewski.nooken-snapmaker-u1-plugin",
   "name": "Snapmaker U1",
-  "version": "1.0.8",
-  "description": "See print progress, temperatures, and camera previews from a paired Snapmaker U1 in Nooken.",
+  "version": "1.1.0",
+  "api": 1,
+  "min_game_version": "0.1.0-beta",
+  "description": "Follow your Snapmaker U1 print in the HUD and open its camera, temperatures, and spool information.",
   "category": "tools",
-  "min_game_version": "1.8.1",
-  "permissions": ["local_network"],
+  "permissions": [
+    "loopback_http"
+  ],
   "icon": "docs/media/snapmaker-u1-icon.png",
+  "wasm": "snapmaker.wasm",
+  "package_url": "https://github.com/milewski/nooken-snapmaker-u1-plugin/releases/download/v1.1.0/snapmaker-u1.zip",
+  "setup": {
+    "publisher": {
+      "name": "Rafael Milewski",
+      "url": "https://github.com/milewski/nooken-snapmaker-u1-plugin#start-the-companion"
+    }
+  },
+  "commands": [
+    {
+      "id": "open-dashboard",
+      "name": "Open printer dashboard"
+    }
+  ],
+  "local_service": {
+    "port": 37462,
+    "status_path": "/status",
+    "page_path": "/dashboard",
+    "command": "open-dashboard"
+  },
+  "models": [
+    {
+      "id": "snapmaker-u1-model",
+      "name": "Snapmaker U1 printer",
+      "asset": "models/snapmaker-u1.glb",
+      "icon": "docs/media/snapmaker-u1-icon.png"
+    }
+  ],
   "media": [
     {
       "type": "image",
-      "path": "docs/media/snapmaker-u1-cover.jpg",
-      "caption": "Snapmaker U1 for Nooken"
-    },
-    {
-      "type": "image",
-      "path": "docs/media/snapmaker-u1-in-game.webp",
-      "caption": "A simulated print on the island, with progress in the HUD"
-    },
-    {
-      "type": "image",
-      "path": "docs/media/snapmaker-u1-widget.png",
-      "caption": "The in-game widget shows the job, print progress, and active spool"
-    },
-    {
-      "type": "video",
-      "path": "docs/media/snapmaker-u1-simulation.mp4",
-      "poster": "docs/media/snapmaker-u1-orbit-poster.webp",
-      "caption": "The camera orbits the printer as a simulated job finishes"
-    },
-    {
-      "type": "image",
-      "path": "docs/media/snapmaker-u1-printer.webp",
-      "caption": "A close-up of the linked printer and its miniature print"
+      "path": "docs/media/snapmaker-u1-dashboard.png",
+      "caption": "Local dashboard showing a simulated print, camera frame and four hotends"
     }
   ]
 }

@@ -1,0 +1,64 @@
+name: Build and test plugin
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Rust and MUSL
+        run: |
+          rustup toolchain install 1.94 --profile minimal --component rustfmt
+          rustup target add --toolchain 1.94 wasm32-unknown-unknown x86_64-unknown-linux-musl
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+      - name: Check and test
+        env:
+          RUSTUP_TOOLCHAIN: '1.94'
+        run: |
+          cargo fmt --manifest-path companion/Cargo.toml --check
+          cargo fmt --manifest-path plugins/snapmaker/guest/Cargo.toml --check
+          cargo test --locked --manifest-path plugins/snapmaker/guest/Cargo.toml
+          cargo test --locked --manifest-path companion/Cargo.toml
+      - name: Package
+        env:
+          RUSTUP_TOOLCHAIN: '1.94'
+        run: |
+          python3 scripts/build.py
+          cargo build --locked --release --manifest-path companion/Cargo.toml --target x86_64-unknown-linux-musl --target-dir target
+          cp target/x86_64-unknown-linux-musl/release/snapmaker-u1-companion target/snapmaker-u1-companion-linux-x86_64
+          python3 scripts/smoke.py target/snapmaker-u1-companion-linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snapmaker-u1
+          path: |
+            target/snapmaker-u1.zip
+            target/snapmaker-u1-companion-linux-x86_64
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: snapmaker-u1
+      - name: Publish tested files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("plugin.json"))["version"])')"
+          test "$GITHUB_REF_NAME" = "v$version"
+          sha256sum snapmaker-u1.zip snapmaker-u1-companion-linux-x86_64 > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes snapmaker-u1.zip snapmaker-u1-companion-linux-x86_64 SHA256SUMS
