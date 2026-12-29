@@ -1,3 +1,5 @@
+mod camera;
+mod native_ui;
 mod printer;
 
 use serde::{Deserialize, Serialize};
@@ -42,6 +44,7 @@ struct App {
     authority: String,
     state: Mutex<State>,
     suggestions: Vec<Value>,
+    camera: camera::Feed,
 }
 
 impl State {
@@ -260,11 +263,22 @@ impl App {
                 SCRIPT.as_bytes().to_vec(),
             ),
             (&Method::Get, "/icon.png") => (200, "image/png", ICON.to_vec()),
-            (&Method::Get, "/status") => json_response(200, self.state.lock().unwrap().status()),
+            (&Method::Get, "/status") => {
+                let state = self.state.lock().unwrap();
+                let mut status = state.status();
+                status["widget"] = native_ui::widget(&state);
+                json_response(200, status)
+            }
             (&Method::Get, "/readings") => {
                 json_response(200, self.state.lock().unwrap().dashboard(&self.suggestions))
             }
-            (&Method::Get, "/monitor") => json_response(200, self.state.lock().unwrap().monitor()),
+            (&Method::Get, "/ui/monitor") => {
+                json_response(200, native_ui::monitor(&self.state.lock().unwrap()))
+            }
+            (&Method::Get, "/ui/printers") => json_response(
+                200,
+                native_ui::printers(&self.state.lock().unwrap(), &self.suggestions),
+            ),
             (&Method::Get, "/thumbnail") => {
                 let image = {
                     let state = self.state.lock().unwrap();
@@ -282,19 +296,28 @@ impl App {
                     let state = self.state.lock().unwrap();
                     (state.preferences.selected.clone(), state.generation)
                 };
-                let image = host.and_then(|host| printer::camera(&host).ok());
-                let current = self.state.lock().unwrap().generation == generation;
-                let image = image.filter(|_| current);
-                if path == "/monitor/camera" {
-                    image_response(
-                        "image/png",
-                        image.as_deref().and_then(printer::monitor_frame),
-                    )
+                let content_type = if path == "/monitor/camera" {
+                    "image/png"
                 } else {
-                    image_response("image/jpeg", image)
+                    "image/jpeg"
+                };
+                match host.map(|host| self.camera.latest(host, generation)) {
+                    Some(camera::Image::Frame(frame)) => {
+                        let current = self.state.lock().unwrap().generation == generation;
+                        let bytes = if path == "/monitor/camera" {
+                            &frame.png
+                        } else {
+                            &frame.jpeg
+                        };
+                        image_response(content_type, current.then(|| bytes.clone()))
+                    }
+                    Some(camera::Image::Waiting) => (204, content_type, Vec::new()),
+                    Some(camera::Image::Unavailable) => (503, content_type, Vec::new()),
+                    None => (404, content_type, Vec::new()),
                 }
             }
-            (&Method::Post, "/printers") => {
+            (&Method::Post, "/printers" | "/ui/action") => {
+                let native = path == "/ui/action";
                 if !request.body_length().is_some_and(|length| length <= 4096) {
                     json_response(413, json!({"error":"Printer settings are too large."}))
                 } else {
@@ -304,7 +327,15 @@ impl App {
                         .take(4096)
                         .read_to_end(&mut data)
                         .ok()
-                        .and_then(|_| serde_json::from_slice::<Change>(&data).ok());
+                        .and_then(|_| {
+                            if native {
+                                let mut raw: Value = serde_json::from_slice(&data).ok()?;
+                                raw["host"] = raw.get("value").cloned()?;
+                                serde_json::from_value::<Change>(raw).ok()
+                            } else {
+                                serde_json::from_slice::<Change>(&data).ok()
+                            }
+                        });
                     match change.map(|change| self.change(change)) {
                         Some(Ok(())) => json_response(200, json!({"saved":true})),
                         Some(Err(error)) => json_response(400, json!({"error":error})),
@@ -393,12 +424,15 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }),
         root,
         suggestions: printer::known(),
+        camera: camera::Feed::default(),
     });
     if let Some(host) = printer {
         app.change(Change::Pair { host })?;
     }
     let poller = Arc::clone(&app);
     std::thread::spawn(move || poller.poll());
+    let camera = Arc::clone(&app);
+    std::thread::spawn(move || camera.camera.run());
     println!("Snapmaker U1 dashboard: http://{}/dashboard", app.authority);
     // Keep status and settings responsive while a slow printer serves a camera frame.
     std::thread::scope(|scope| {

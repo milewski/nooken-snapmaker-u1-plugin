@@ -28,11 +28,20 @@
     "port": 37462,
     "status_path": "/status",
     "command": "open-dashboard",
-    "panel": {
-      "type": "print_monitor",
-      "readings": "/monitor",
-      "camera": "/monitor/camera",
-      "preview": "/thumbnail"
+    "ui": {
+      "entry": "monitor",
+      "action": "/ui/action",
+      "views": {
+        "monitor": {"title": "Snapmaker U1", "data": "/ui/monitor", "refresh": 2},
+        "printers": {"title": "Pair a printer", "data": "/ui/printers"},
+        "camera": {"title": "Printer camera", "image": "camera", "refresh": 0.5},
+        "preview": {"title": "Slicer preview", "image": "preview"}
+      },
+      "images": {
+        "camera": {"path": "/monitor/camera", "alt": "Live printer camera image"},
+        "preview": {"path": "/thumbnail", "alt": "Enlarge slicer preview"}
+      },
+      "widget": {"title": "Snapmaker U1 printer", "shortcut": "camera", "icon": "video_camera"}
     }
   },
   "models": [

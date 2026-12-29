@@ -59,6 +59,16 @@ def expect_error(base, path, code, **request):
         raise AssertionError(f"Expected HTTP {code} from {path}")
 
 
+def wait_for_image(base, path):
+    limit = time.monotonic() + 10
+    while time.monotonic() < limit:
+        image = response(base, path)
+        if image:
+            return image
+        time.sleep(.25)
+    raise AssertionError("A fresh camera frame never arrived")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("companion", type=Path)
@@ -68,16 +78,21 @@ def main():
         companion = [str(args.companion.resolve()), "--port", "0", "--data-dir", state]
         with serve(companion, "dashboard: ") as dashboard:
             base = dashboard.removesuffix("/dashboard")
-            assert get_json(base, "/status") == {"state": "unpaired"}
+            assert get_json(base, "/status")["state"] == "unpaired"
+            assert get_json(base, "/ui/printers")["blocks"][1]["type"] == "form"
             assert b"Filament and hotends" in response(base, "/dashboard")
             expect_error(base, "/status", 403, headers={"Host": "elsewhere.invalid"})
             body = {"action": "pair", "host": printer}
             expect_error(base, "/printers", 403, body=body, headers={"Origin": "http://elsewhere.invalid"})
             expect_error(base, "/printers", 400, body={"action": "pair", "host": "example.com"}, headers={"Origin": base})
-            response(base, "/printers", body=body, headers={"Origin": base})
+            native = {"action": "pair", "value": printer}
+            expect_error(base, "/ui/action", 403, body=native)
+            response(base, "/ui/action", body=native, headers={"Origin": base})
             status = wait_ready(base)
             assert status["printer_state"] == "printing"
             assert status["bed"] == 58 and status["tool"] == 0 and status["layers"] == 811
+            assert "Toadstool cottage" in status["widget"]["title"]
+            assert status["widget"]["progress"] >= 0
             assert len(json.dumps(status).encode()) < 2048
             job = get_json(base, "/readings")["reading"]
             assert len(job["tools"]) == 4
@@ -85,19 +100,24 @@ def main():
             assert job["model"]["thumbnail"] and "image" not in job["model"]
             assert job["model"]["estimated"] == 5800
             assert response(base, "/thumbnail").startswith(b"\x89PNG")
-            assert response(base, "/camera").startswith(b"\xff\xd8\xff")
-            monitor = get_json(base, "/monitor")
-            assert monitor["connection"] == "ready" and monitor["job"]["layers"] == 811
-            assert monitor["bed"] == {"temperature": 58.0, "target": 58.0}
-            assert monitor["job"]["preview"] and len(monitor["tools"]) == 4
-            assert [tool["material"] for tool in monitor["tools"]] == ["PLA", "PETG", "PLA+", "PLA"]
-            assert monitor["tools"][2]["color"] == "#2B9686"
-            assert response(base, "/monitor/camera").startswith(b"\x89PNG")
+            monitor = get_json(base, "/ui/monitor")
+            summary, temperatures = monitor["blocks"]
+            assert summary["status"] == "Printing" and summary["image"] == "preview"
+            assert temperatures["items"][0]["value"] == "58 °C"
+            assert [tool["detail"] for tool in temperatures["items"][1:]] == ["PLA", "PETG", "PLA+", "PLA"]
+            assert temperatures["items"][3]["color"] == "#2B9686"
+            assert wait_for_image(base, "/camera").startswith(b"\xff\xd8\xff")
+            assert wait_for_image(base, "/monitor/camera").startswith(b"\x89PNG")
+            assert get_json("http://" + printer, "/demo/camera")["result"]["monitoring"]
+            deadline = time.monotonic() + 7
+            while get_json("http://" + printer, "/demo/camera")["result"]["monitoring"]:
+                assert time.monotonic() < deadline, "The camera stayed active after closing the view"
+                time.sleep(.3)
         with serve(companion, "dashboard: ") as dashboard:
             base = dashboard.removesuffix("/dashboard")
             assert wait_ready(base)["printer_state"] == "printing"
             response(base, "/printers", body={"action": "forget", "host": printer}, headers={"Origin": base})
-            assert get_json(base, "/status") == {"state": "unpaired"}
+            assert get_json(base, "/status")["state"] == "unpaired"
             expect_error(base, "/camera", 404)
     print("Pairing, persisted settings, HUD data, four hotends and spools, thumbnail, and camera passed.")
 

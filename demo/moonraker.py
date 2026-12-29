@@ -2,10 +2,14 @@
 """A loopback Moonraker fixture for demonstrating the Snapmaker U1 companion."""
 
 import argparse
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import base64
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 from pathlib import Path
+import struct
+import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -63,8 +67,12 @@ def main() -> None:
     thumbnail = Path(__file__).with_name("toadstool.png").read_bytes()
     camera = Path(__file__).with_name("camera.jpg").read_bytes()
     started = time.monotonic()
+    active = set()
+    lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def send_result(self, result: dict) -> None:
             self.send_body("application/json", json.dumps({"result": result}).encode())
 
@@ -93,11 +101,58 @@ def main() -> None:
             elif target.path == f"/server/files/gcodes/{THUMBNAIL}":
                 self.send_body("image/png", thumbnail)
             elif target.path == "/server/files/camera/monitor.jpg":
-                self.send_body("image/jpeg", camera)
+                with lock:
+                    live = bool(active)
+                stamp = str(int((time.monotonic() - started) * 5) if live else 0).encode()
+                comment = b"\xff\xfe" + struct.pack("!H", len(stamp) + 2) + stamp
+                self.send_body("image/jpeg", camera[:2] + comment + camera[2:])
+            elif target.path == "/websocket":
+                self.websocket()
+            elif target.path == "/demo/camera":
+                with lock:
+                    self.send_result({"monitoring": bool(active)})
             else:
                 self.send_error(404)
 
-    with HTTPServer(("127.0.0.1", args.port), Handler) as server:
+        def websocket(self):
+            key = self.headers.get("Sec-WebSocket-Key")
+            if not key or self.headers.get("Upgrade", "").lower() != "websocket":
+                self.send_error(400)
+                return
+            response = hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", base64.b64encode(response).decode())
+            self.end_headers()
+            self.close_connection = True
+            self.connection.settimeout(75)
+            try:
+                while header := self.rfile.read(2):
+                    if len(header) != 2 or header[0] == 0x88:
+                        break
+                    length = header[1] & 127
+                    if header[0] != 0x81 or not header[1] & 128 or length >= 126:
+                        break
+                    mask = self.rfile.read(4)
+                    payload = self.rfile.read(length)
+                    request = json.loads(bytes(byte ^ mask[i % 4] for i, byte in enumerate(payload)))
+                    method = request.get("method")
+                    with lock:
+                        if method == "camera.start_monitor":
+                            active.add(self)
+                        elif method == "camera.stop_monitor":
+                            active.discard(self)
+                    result = json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": "ok"}).encode()
+                    self.wfile.write(bytes([0x81, len(result)]) + result)
+                    self.wfile.flush()
+            except (OSError, ValueError, KeyError):
+                pass
+            finally:
+                with lock:
+                    active.discard(self)
+
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         print(f"Pair the demo printer at 127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()
