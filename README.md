@@ -9,7 +9,11 @@ Follow a Snapmaker U1 print from Nooken's HUD. Click the printer on your island 
 2. Enable **Snapmaker U1** in its Settings page. Find the printer under **Builder → Studio** or choose **Build** in the plugin's Actions card. Place it on dry ground.
 3. With the companion running, hover the placed printer and click or press **E** to open its own window. **Open printer dashboard → Run** in plugin settings opens the same view. The printer stays on the island across sessions and blocks walking like other furniture.
 
-The Snapmaker U1 card appears in **Edit HUD → Widgets**. Click the card to open the monitor, or use the camera button to go straight to the feed. Choose **Camera** in the monitor to see or pause the live feed, and click the print thumbnail for a larger slicer preview. Disabling the plugin preserves the placed printer's footprint as an inactive placeholder.
+The **Snapmaker U1** card in **Edit HUD → Widgets** shows the current job, status and progress. While printing, it shows the estimated time left when available. After completion it shows how long the print took. At 360 px or wider, the illustrated card shows the slicer preview on the bed. Four dots match the loaded filaments. The two visible reels represent tools 1 and 2. Only the active visible reel turns while printing, and it stops on pause or when reduced motion is on. Hover to see materials and colors for all four tools.
+
+Click the card to open the monitor, or use the camera icon to go straight to the feed. Choose **Camera** in the monitor to see or pause the live feed, and click the print thumbnail for a larger slicer preview. Disabling the plugin preserves the placed printer's footprint as an inactive placeholder.
+
+In the monitor, compare the bed and all four tools in **Temperatures & filament**. The active row shows the selected tool, even while idle. **Off** means the heater has a zero target. A dash means the printer has no reading for that field. The last panel shows print speed, model and layer heights, and the toolhead coordinates.
 
 ## Start the companion
 

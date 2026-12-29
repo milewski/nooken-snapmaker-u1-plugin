@@ -10,6 +10,18 @@
     "loopback_http"
   ],
   "icon": "docs/media/snapmaker-u1-icon.png",
+  "colors": {
+    "shared": {
+      "widget_surface": "#111523f2",
+      "widget_edge": "#ffffff29",
+      "widget_ink": "#fffdf1",
+      "widget_muted": "#c6cede",
+      "widget_track": "#3b4355",
+      "widget_accent": "#5cf0bd",
+      "widget_warning": "#ffd361",
+      "widget_error": "#fe8758"
+    }
+  },
   "wasm": "snapmaker.wasm",
   "package_url": "https://github.com/milewski/nooken-snapmaker-u1-plugin/releases/download/v1.2.0/snapmaker-u1.zip",
   "setup": {
@@ -39,9 +51,10 @@
       },
       "images": {
         "camera": {"path": "/monitor/camera", "alt": "Live printer camera image"},
+        "illustration": {"path": "/ui/illustration", "alt": "Printer with the loaded spools and current print"},
         "preview": {"path": "/thumbnail", "alt": "Enlarge slicer preview"}
       },
-      "widget": {"title": "Snapmaker U1 printer", "shortcut": "camera", "icon": "video_camera"}
+      "widget": {"title": "Snapmaker U1", "image": "illustration", "shortcut": "camera", "icon": "video_camera"}
     }
   },
   "models": [

@@ -1,4 +1,5 @@
 mod camera;
+mod illustration;
 mod native_ui;
 mod printer;
 
@@ -45,6 +46,7 @@ struct App {
     state: Mutex<State>,
     suggestions: Vec<Value>,
     camera: camera::Feed,
+    illustration: illustration::Cache,
 }
 
 impl State {
@@ -66,12 +68,15 @@ impl State {
                 .as_u64()
                 .and_then(|value| u32::try_from(value).ok())
         };
-        let printer_state = match reading["state"].as_str() {
-            Some(
-                value @ ("printing" | "paused" | "complete" | "error" | "cancelled" | "not ready"),
-            ) => value,
-            _ => "standby",
-        };
+        let printer_state = reading["state"]
+            .as_str()
+            .filter(|state| {
+                matches!(
+                    *state,
+                    "printing" | "paused" | "complete" | "error" | "cancelled" | "not ready"
+                )
+            })
+            .unwrap_or("standby");
         let extruder = reading["head"]["extruder"].as_str();
         json!({
             "state": "ready",
@@ -129,13 +134,10 @@ impl State {
                         .as_str()
                         .filter(|value| !value.eq_ignore_ascii_case("NONE"))
                         .map(|value| value.chars().take(24).collect::<String>());
-                    let color = filament["filament_color_rgba"][index]
-                        .as_str()
-                        .map(|value| value.trim_start_matches('#'))
-                        .filter(|value| matches!(value.len(), 6 | 8) && value.bytes().all(|b| b.is_ascii_hexdigit()))
-                        .map(|value| format!("#{}", &value[..6]));
+                    let colors = illustration::colors(reading, index, material.is_some());
                     tool["material"] = json!(material);
-                    tool["color"] = json!(color);
+                    tool["color"] = json!(colors.first());
+                    tool["colors"] = json!(colors);
                 }
                 tool
             })
@@ -267,6 +269,10 @@ impl App {
                 let state = self.state.lock().unwrap();
                 let mut status = state.status();
                 status["widget"] = native_ui::widget(&state);
+                if let Some(diagram) = illustration::Diagram::new(&state) {
+                    status["widget"]["art"] = diagram.description();
+                    status["widget"]["notes"] = diagram.notes();
+                }
                 json_response(200, status)
             }
             (&Method::Get, "/readings") => {
@@ -279,6 +285,19 @@ impl App {
                 200,
                 native_ui::printers(&self.state.lock().unwrap(), &self.suggestions),
             ),
+            (&Method::Get, "/ui/illustration") => {
+                // Snapshot the reading before encoding so camera and polling stay independent.
+                let diagram = illustration::Diagram::new(&self.state.lock().unwrap());
+                match diagram {
+                    Some(diagram)
+                        if header("If-Match")
+                            .is_none_or(|tag| tag == format!("\"{}\"", diagram.key())) =>
+                    {
+                        image_response("image/png", diagram.png(&self.illustration))
+                    }
+                    _ => (412, "image/png", Vec::new()),
+                }
+            }
             (&Method::Get, "/thumbnail") => {
                 let image = {
                     let state = self.state.lock().unwrap();
@@ -364,7 +383,11 @@ fn json_response(code: u16, value: Value) -> (u16, &'static str, Vec<u8>) {
 }
 
 fn respond(request: Request, code: u16, content_type: &str, content: Vec<u8>) {
-    let mut response = Response::from_data(content).with_status_code(StatusCode(code));
+    // These responses already have an exact length. Avoid chunked image
+    // transfers, which require many separate polls on lower frame rate HUDs.
+    let mut response = Response::from_data(content)
+        .with_chunked_threshold(usize::MAX)
+        .with_status_code(StatusCode(code));
     for (name, value) in [
         ("Content-Type", content_type),
         ("Cache-Control", "no-store"),
@@ -425,6 +448,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         root,
         suggestions: printer::known(),
         camera: camera::Feed::default(),
+        illustration: illustration::Cache::default(),
     });
     if let Some(host) = printer {
         app.change(Change::Pair { host })?;

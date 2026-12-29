@@ -263,7 +263,7 @@ pub fn query(root: &Path, host: &str) -> Result<Value, String> {
 
     let p = &s["print_stats"];
     let file = p["filename"].as_str().unwrap_or("");
-    let seconds = p["print_duration"].as_f64().unwrap_or_default();
+    let seconds = p["print_duration"].as_f64();
 
     let job = if matches!(p["state"].as_str(), Some("printing" | "paused")) {
         ((data["eventtime"].as_f64().unwrap_or_default()

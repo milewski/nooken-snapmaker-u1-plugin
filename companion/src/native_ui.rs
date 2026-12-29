@@ -6,32 +6,44 @@ pub fn monitor(state: &State) -> Value {
     let mut buttons = vec![json!({"label":"Printers","view":"printers","icon":"desktop"})];
     let connection = reading["connection"].as_str().unwrap_or("offline");
     if state.preferences.selected.is_some() {
-        buttons.push(json!({"label":"Camera","view":"camera","icon":"video_camera"}));
+        buttons
+            .push(json!({"label":"Camera","view":"camera","icon":"video_camera","primary":true}));
         buttons.push(json!({"label":"Refresh","refresh":true}));
     }
     if connection != "ready" {
         let message = match connection {
-            "unpaired" => "Choose Printers and enter the address shown on your printer.",
+            "unpaired" => "Choose Printers to pair your Snapmaker U1 by IP address.",
             "connecting" => "Connecting to the printer…",
             _ => "Can’t reach the printer. Check its address and local connection.",
         };
         return json!({"buttons":buttons,"blocks":[{"type":"text","text":message}]});
     }
+
     let job = &reading["job"];
     let file = job["name"].as_str().filter(|name| !name.is_empty());
-    let title = file.unwrap_or("No active print");
-    let mut summary =
-        json!({"type":"summary","title":title,"status":activity(job["state"].as_str())});
+    let mut summary = json!({"type":"summary","title":file.unwrap_or("No active print"),
+        "status":activity(job["state"].as_str())});
     if file.is_some() {
-        summary["detail"] = json!(timing(job));
         summary["progress"] = job["progress"].clone();
+        let mut facts = vec![
+            fact("Layer", layer(job)),
+            fact("Elapsed", job["elapsed"].as_f64().map(duration)),
+        ];
+        if is_running(job) {
+            facts.push(fact(
+                "Remaining",
+                remaining(job["elapsed"].as_f64(), job["estimated"].as_f64()),
+            ));
+        }
+        summary["facts"] = json!(facts);
         if job["preview"] == true {
             summary["image"] = json!("preview");
             summary["view"] = json!("preview");
             summary["key"] = job["key"].clone();
         }
     }
-    let mut items = vec![heater("Bed".into(), &reading["bed"], false)];
+
+    let mut rows = vec![heater("Bed".into(), &reading["bed"], false)];
     for (index, tool) in reading["tools"]
         .as_array()
         .into_iter()
@@ -39,18 +51,50 @@ pub fn monitor(state: &State) -> Value {
         .enumerate()
     {
         let active = reading["active_tool"].as_u64() == Some(index as u64);
-        items.push(heater(format!("Tool {}", index + 1), tool, active));
+        rows.push(heater(format!("Tool {}", index + 1), tool, active));
     }
-    let xyz = reading["position"].as_array().and_then(|position| {
-        Some(format!(
-            "{:.1} / {:.1} / {:.1} mm",
-            position.first()?.as_f64()?,
-            position.get(1)?.as_f64()?,
-            position.get(2)?.as_f64()?
-        ))
-    });
-    json!({"buttons":buttons,"blocks":[summary,
-        {"type":"tiles","title":"Temperatures","note":xyz,"items":items}]})
+    let mut blocks = vec![
+        summary,
+        json!({"type":"table","title":"Temperatures & filament",
+        "columns":[{"label":"Heater"},{"label":"Filament"},{"label":"Current","numeric":true},{"label":"Target","numeric":true}],
+        "rows":rows}),
+    ];
+
+    let mut details = Vec::new();
+    if file.is_some() {
+        details.extend([
+            fact(
+                "Print speed",
+                job["speed"].as_f64().map(|n| format!("{:.0}%", n * 100.)),
+            ),
+            fact(
+                "Model height",
+                job["height"].as_f64().map(|n| format!("{n:.1} mm")),
+            ),
+            fact(
+                "Layer height",
+                job["layer_height"].as_f64().map(|n| format!("{n:.2} mm")),
+            ),
+        ]);
+    }
+    if let Some(position) = reading["position"].as_array() {
+        for (index, label) in ["Toolhead X", "Toolhead Y", "Toolhead Z"]
+            .into_iter()
+            .enumerate()
+        {
+            details.push(fact(
+                label,
+                position
+                    .get(index)
+                    .and_then(Value::as_f64)
+                    .map(|n| format!("{n:.1} mm")),
+            ));
+        }
+    }
+    if !details.is_empty() {
+        blocks.push(json!({"type":"facts","items":details}));
+    }
+    json!({"buttons":buttons,"blocks":blocks})
 }
 
 pub fn printers(state: &State, suggestions: &[Value]) -> Value {
@@ -93,49 +137,83 @@ pub fn widget(state: &State) -> Value {
     let Some(Ok(reading)) = &state.reading else {
         let title = match state.connection() {
             "unpaired" => "Pair a printer",
-            "connecting" => "Connecting to the printer…",
+            "connecting" => "Connecting…",
             _ => "Printer offline",
         };
-        return json!({"title":title});
+        return json!({"title":title, "tone":if state.connection()=="offline" {"error"} else {"normal"}});
     };
-    let state = reading["state"].as_str();
-    let progress = reading["progress"]
-        .as_f64()
-        .filter(|_| matches!(state, Some("printing" | "paused")));
-    let file = reading["file"].as_str().filter(|name| !name.is_empty());
-    let label = activity(state);
-    let mut detail = label.to_owned();
-    if let Some(value) = progress {
-        detail.push_str(&format!(" · {:.0}%", value * 100.));
+    let status = activity(reading["state"].as_str());
+    let tone = match reading["state"].as_str() {
+        Some("error" | "not ready") => "error",
+        Some("paused" | "cancelled") => "warning",
+        _ => "normal",
+    };
+    let Some(file) = reading["file"].as_str().filter(|name| !name.is_empty()) else {
+        let bed = reading["bed"]["temperature"]
+            .as_f64()
+            .map(|n| format!("Bed {n:.0} °C"));
+        return json!({"title":status,"detail":bed,"tone":tone});
+    };
+    let file = file
+        .strip_suffix(".gcode")
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or(file);
+    let seconds = reading["seconds"].as_f64();
+    let time = if is_running(reading) {
+        remaining(seconds, reading["model"]["estimated"].as_f64()).map(|s| format!("{s} left"))
+    } else {
+        None
     }
-    if let (Some(layer), Some(layers)) = (reading["layer"].as_u64(), reading["layers"].as_u64()) {
-        detail.push_str(&format!(" · Layer {layer}/{layers}"));
-    }
-    if file.is_none() {
-        if let Some(bed) = reading["bed"]["temperature"].as_f64() {
-            detail = format!("Bed {bed:.0} °C");
-        }
-    }
-    json!({"title":file.unwrap_or(label).chars().take(100).collect::<String>(),"detail":detail,"progress":progress})
+    .or_else(|| seconds.map(duration).map(|s| format!("{s} elapsed")));
+    let layer = layer(reading).map(|s| format!("Layer {}", s.replace(" / ", "/")));
+    let detail = [time, layer]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    json!({"title":file.chars().take(100).collect::<String>(),"status":status,
+        "detail":detail,"progress":reading["progress"],"tone":tone})
 }
 
 fn heater(label: String, data: &Value, active: bool) -> Value {
-    let value = data["temperature"]
-        .as_f64()
-        .map(|value| format!("{value:.0} °C"))
-        .unwrap_or_else(|| "—".into());
-    let note = match data["target"].as_f64() {
-        Some(target) if target > 0. => format!("Target {target:.0} °C"),
-        Some(_) => "Off".into(),
-        None => "—".into(),
-    };
+    let value = data["temperature"].as_f64().map(|n| format!("{n:.0} °C"));
+    let target = data["target"].as_f64().map(|n| {
+        if n > 0. {
+            format!("{n:.0} °C")
+        } else {
+            "Off".into()
+        }
+    });
     let material = if data["loaded"] == false {
         Some("Empty spool")
     } else {
         data["material"].as_str()
     };
-    json!({"label":label,"value":value,"note":note,"detail":material,"color":data["color"],"active":active,
-        "description": if active { "Active tool" } else { "" }})
+    json!({"active":active, "cells":[
+        {"text":label,"badge":active.then_some("Active")},
+        {"text":material,"color":data["color"]}, value, target
+    ]})
+}
+
+fn fact(label: &str, value: Option<String>) -> Value {
+    json!({"label":label, "value":value})
+}
+
+fn is_running(job: &Value) -> bool {
+    matches!(job["state"].as_str(), Some("printing" | "paused"))
+}
+
+fn layer(job: &Value) -> Option<String> {
+    let current = job["layer"].as_u64()?;
+    Some(match job["layers"].as_u64().filter(|n| *n > 0) {
+        Some(total) => format!("{current} / {total}"),
+        None => current.to_string(),
+    })
+}
+
+fn remaining(seconds: Option<f64>, estimate: Option<f64>) -> Option<String> {
+    let left = estimate? - seconds?;
+    (left > 0.).then(|| duration(left))
 }
 
 fn activity(state: Option<&str>) -> &'static str {
@@ -150,37 +228,74 @@ fn activity(state: Option<&str>) -> &'static str {
     }
 }
 
-fn timing(job: &Value) -> String {
-    let mut parts = Vec::new();
-    if let (Some(layer), Some(layers)) = (job["layer"].as_u64(), job["layers"].as_u64()) {
-        parts.push(format!("Layer {layer} / {layers}"));
-    }
-    let elapsed = job["elapsed"].as_f64().unwrap_or_default();
-    if elapsed > 0. {
-        parts.push(format!("{} elapsed", duration(elapsed)));
-    }
-    if let Some(left) = job["estimated"].as_f64().filter(|s| *s > elapsed) {
-        if matches!(job["state"].as_str(), Some("printing" | "paused")) {
-            parts.push(format!("{} remaining", duration(left - elapsed)));
-        }
-    }
-    if let Some(speed) = job["speed"].as_f64().filter(|s| *s > 0.) {
-        parts.push(format!("{:.0}% speed", speed * 100.));
-    }
-    if let Some(height) = job["height"].as_f64().filter(|s| *s > 0.) {
-        parts.push(format!("{height:.1} mm tall"));
-    }
-    if let Some(layer_height) = job["layer_height"].as_f64().filter(|s| *s > 0.) {
-        parts.push(format!("{layer_height:.2} mm layers"));
-    }
-    parts.join(" · ")
-}
-
 fn duration(seconds: f64) -> String {
     let seconds = seconds.max(0.).round() as u64;
     if seconds >= 3600 {
         format!("{}h {:02}m", seconds / 3600, seconds / 60 % 60)
     } else {
         format!("{}m {:02}s", seconds / 60, seconds % 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Preferences;
+
+    fn sample(reading: Value) -> State {
+        State {
+            preferences: Preferences {
+                selected: Some("127.0.0.1:7125".into()),
+                ..Default::default()
+            },
+            reading: Some(Ok(reading)),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn dashboard_and_widget_agree_at_zero_and_completion() {
+        let mut job = json!({"file":"Boat.gcode","state":"printing","layer":0,"layers":40,
+            "progress":0,"seconds":0,"model":{"estimated":1800},"head":{"position":[0,20,0.3]}});
+        let start = sample(job.clone());
+        let blocks = &monitor(&start)["blocks"];
+        let card = widget(&start);
+        assert_eq!(blocks[0]["progress"], card["progress"]);
+        assert_eq!(blocks[0]["facts"][0]["value"], "0 / 40");
+        assert_eq!(blocks[0]["facts"][2]["value"], "30m 00s");
+        assert_eq!(card["title"], "Boat");
+        assert_eq!(card["detail"], "30m 00s left · Layer 0/40");
+        assert_eq!(blocks[2]["items"][3]["value"], "0.0 mm");
+        job["state"] = json!("complete");
+        job["layer"] = json!(40);
+        job["seconds"] = json!(1700);
+        job["progress"] = json!(1);
+        let done = sample(job);
+        let summary = &monitor(&done)["blocks"][0];
+        let card = widget(&done);
+        assert_eq!(summary["facts"].as_array().unwrap().len(), 2);
+        assert_eq!(summary["progress"], card["progress"]);
+        assert_eq!(summary["status"], card["status"]);
+        assert_eq!(card["detail"], "28m 20s elapsed · Layer 40/40");
+    }
+
+    #[test]
+    fn absent_values_are_not_zero_or_off() {
+        let state = sample(
+            json!({"state":"paused","file":"Cube.gcode","seconds":60,"model":{"estimated":50},
+            "bed":{"temperature":0,"target":0},"filament":{"filament_exist":[false]}}),
+        );
+        let blocks = &monitor(&state)["blocks"];
+        assert!(blocks[0]["facts"][2]["value"].is_null());
+        assert!(blocks[0]["progress"].is_null());
+        assert_eq!(widget(&state)["detail"], "1m 00s elapsed");
+        let rows = &blocks[1]["rows"];
+        assert_eq!(rows[0]["cells"][2], "0 °C");
+        assert_eq!(rows[0]["cells"][3], "Off");
+        assert_eq!(rows[1]["cells"][1]["text"], "Empty spool");
+        assert!(rows[1]["cells"][3].is_null());
+        let idle = sample(json!({"state":"standby","progress":1}));
+        assert!(widget(&idle).get("progress").is_none());
+        assert!(monitor(&idle)["blocks"][0].get("progress").is_none());
     }
 }

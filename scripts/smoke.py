@@ -93,6 +93,14 @@ def main():
             assert status["bed"] == 58 and status["tool"] == 0 and status["layers"] == 811
             assert "Toadstool cottage" in status["widget"]["title"]
             assert status["widget"]["progress"] >= 0
+            art = status["widget"]["art"]
+            assert art["columns"] * art["rows"] == 3 * art["fps"]
+            expect_error(base, "/ui/illustration", 412, headers={"If-Match": '"old"'})
+            sheet = response(base, "/ui/illustration", headers={"If-Match": f'"{art["key"]}"'})
+            assert sheet.startswith(b"\x89PNG") and len(sheet) < 4 * 1024**2
+            assert int.from_bytes(sheet[16:20], "big") == 168 * art["columns"]
+            assert int.from_bytes(sheet[20:24], "big") == 202 * art["rows"]
+            assert sheet == response(base, "/ui/illustration")
             assert len(json.dumps(status).encode()) < 2048
             job = get_json(base, "/readings")["reading"]
             assert len(job["tools"]) == 4
@@ -101,11 +109,18 @@ def main():
             assert job["model"]["estimated"] == 5800
             assert response(base, "/thumbnail").startswith(b"\x89PNG")
             monitor = get_json(base, "/ui/monitor")
-            summary, temperatures = monitor["blocks"]
+            summary, temperatures, details = monitor["blocks"]
             assert summary["status"] == "Printing" and summary["image"] == "preview"
-            assert temperatures["items"][0]["value"] == "58 °C"
-            assert [tool["detail"] for tool in temperatures["items"][1:]] == ["PLA", "PETG", "PLA+", "PLA"]
-            assert temperatures["items"][3]["color"] == "#2B9686"
+            assert [item["label"] for item in summary["facts"]] == ["Layer", "Elapsed", "Remaining"]
+            assert status["widget"]["status"] == "Printing"
+            assert "left" in status["widget"]["detail"]
+            rows = temperatures["rows"]
+            assert rows[0]["cells"][2:] == ["58 °C", "58 °C"]
+            assert [row["cells"][1]["text"] for row in rows[1:]] == ["PLA", "PETG", "PLA+", "PLA"]
+            assert rows[3]["cells"][1]["color"] == "#2B9686"
+            assert sum(row["active"] for row in rows) == 1
+            assert details["items"][2] == {"label": "Layer height", "value": "0.26 mm"}
+            assert [item["label"] for item in details["items"][3:]] == ["Toolhead X", "Toolhead Y", "Toolhead Z"]
             assert wait_for_image(base, "/camera").startswith(b"\xff\xd8\xff")
             assert wait_for_image(base, "/monitor/camera").startswith(b"\x89PNG")
             assert get_json("http://" + printer, "/demo/camera")["result"]["monitoring"]
