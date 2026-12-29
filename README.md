@@ -5,7 +5,7 @@ Follow a Snapmaker U1 print from Nooken's HUD. Click the printer on your island 
 
 ## Install in Nooken
 
-1. In Nooken 0.1.1-beta or later, open **Settings → Integrations → Plugins**. Paste `https://github.com/milewski/nooken-snapmaker-u1-plugin`, review the requested local access and choose **Install**. You can also choose **Install from ZIP** and use **snapmaker-u1.zip** from [the releases page](https://github.com/milewski/nooken-snapmaker-u1-plugin/releases).
+1. In Nooken 0.2.1-beta or later, open **Settings → Integrations → Plugins**. Paste `https://github.com/milewski/nooken-snapmaker-u1-plugin`, review the requested local access and choose **Install**. You can also choose **Install from ZIP** and use **snapmaker-u1.zip** from [the releases page](https://github.com/milewski/nooken-snapmaker-u1-plugin/releases).
 2. Enable **Snapmaker U1** in its Settings page. Find the printer under **Builder → Studio** or choose **Build** in the plugin's Actions card. Place it on dry ground.
 3. With the companion running, hover the placed printer and click or press **E** to open its own window. **Open printer dashboard → Run** in plugin settings opens the same view. The printer stays on the island across sessions and blocks walking like other furniture.
 

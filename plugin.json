@@ -3,7 +3,7 @@
   "name": "Snapmaker U1",
   "version": "1.2.0",
   "api": 1,
-  "min_game_version": "0.1.1-beta",
+  "min_game_version": "0.2.1-beta",
   "description": "Follow your Snapmaker U1 print in the HUD and open its camera, temperatures, and spool information.",
   "category": "tools",
   "permissions": [
