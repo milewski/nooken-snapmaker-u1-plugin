@@ -1,9 +1,9 @@
 {
   "id": "milewski.nooken-snapmaker-u1-plugin",
   "name": "Snapmaker U1",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "api": 1,
-  "min_game_version": "0.1.0-beta",
+  "min_game_version": "0.1.1-beta",
   "description": "Follow your Snapmaker U1 print in the HUD and open its camera, temperatures, and spool information.",
   "category": "tools",
   "permissions": [
@@ -11,7 +11,7 @@
   ],
   "icon": "docs/media/snapmaker-u1-icon.png",
   "wasm": "snapmaker.wasm",
-  "package_url": "https://github.com/milewski/nooken-snapmaker-u1-plugin/releases/download/v1.1.0/snapmaker-u1.zip",
+  "package_url": "https://github.com/milewski/nooken-snapmaker-u1-plugin/releases/download/v1.2.0/snapmaker-u1.zip",
   "setup": {
     "publisher": {
       "name": "Rafael Milewski",
@@ -35,7 +35,11 @@
       "id": "snapmaker-u1-model",
       "name": "Snapmaker U1 printer",
       "asset": "models/snapmaker-u1.glb",
-      "icon": "docs/media/snapmaker-u1-icon.png"
+      "icon": "docs/media/snapmaker-u1-icon.png",
+      "build": {
+        "section": "Studio",
+        "command": "open-dashboard"
+      }
     }
   ],
   "media": [

@@ -6,10 +6,11 @@ Follow a Snapmaker U1 print from Nooken's HUD. The local dashboard shows its cam
 
 ## Install in Nooken
 
-1. Download **snapmaker-u1.zip** from [the latest release](https://github.com/milewski/nooken-snapmaker-u1-plugin/releases/latest).
-2. In Nooken 0.1.0-beta or later, use **Settings → Integrations → Plugins** to import the ZIP. Enable **Snapmaker U1** and approve its local connection.
+1. In Nooken 0.1.1-beta or later, open **Settings → Integrations → Plugins**. Paste `https://github.com/milewski/nooken-snapmaker-u1-plugin`, review the requested local access and choose **Install**. You can also choose **Install from ZIP** and use **snapmaker-u1.zip** from [the releases page](https://github.com/milewski/nooken-snapmaker-u1-plugin/releases).
+2. Enable **Snapmaker U1** in its Settings page. Find the printer under **Builder → Studio** or choose **Build** in the plugin's Actions card. Place it on dry ground.
+3. With the companion running, hover the placed printer and click or press **E** to open its dashboard. The printer stays on the island across sessions and blocks walking like other furniture.
 
-The plug-in can place the original printer design as a static island model. In the same settings panel, use **Place nearby** under **Snapmaker U1 printer**. The HUD reports progress, layer and active tool. Detailed readings, the live camera and the print thumbnail are in the dashboard.
+The HUD reports progress, layer and active tool. The dashboard shows the live camera, the print thumbnail and detailed readings. Disabling the plugin preserves the placed printer's footprint as an inactive placeholder.
 
 ## Start the companion
 
@@ -46,4 +47,4 @@ python3 scripts/smoke.py companion/target/release/snapmaker-u1-companion
 
 The ZIP is written to `target/snapmaker-u1.zip`. To try a simulated print, start `python3 demo/moonraker.py` and pair `127.0.0.1:7126` from the local dashboard.
 
-The printer model comes from Nooken's original Snapmaker U1 artwork. Its mesh was simplified with glTF Transform to meet the ZIP plugin's triangle budget.
+The printer model comes from Nooken's original Snapmaker U1 artwork. Its mesh was simplified with glTF Transform to fit the ZIP plugin's triangle budget. `scripts/finish_model.py` bakes the original Harbour dyes and the translucent door into standard glTF materials from the unpainted v1.1.0 model.
