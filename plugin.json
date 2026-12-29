@@ -1,17 +1,29 @@
 {
   "id": "milewski.nooken-snapmaker-u1-plugin",
   "name": "Snapmaker U1",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "api": 1,
-  "min_game_version": "0.1.0-beta",
-  "description": "Follow your Snapmaker U1 print in the HUD and open its camera, temperatures, and spool information.",
+  "min_game_version": "0.2.2-beta",
+  "description": "Follow your Snapmaker U1 print in the HUD, inspect the sliced model in 3D and check the camera, temperatures and spools.",
   "category": "tools",
   "permissions": [
     "loopback_http"
   ],
   "icon": "docs/media/snapmaker-u1-icon.png",
+  "colors": {
+    "shared": {
+      "widget_surface": "#111523f2",
+      "widget_edge": "#ffffff29",
+      "widget_ink": "#fffdf1",
+      "widget_muted": "#c6cede",
+      "widget_track": "#3b4355",
+      "widget_accent": "#5cf0bd",
+      "widget_warning": "#ffd361",
+      "widget_error": "#fe8758"
+    }
+  },
   "wasm": "snapmaker.wasm",
-  "package_url": "https://github.com/milewski/nooken-snapmaker-u1-plugin/releases/download/v1.1.0/snapmaker-u1.zip",
+  "package_url": "https://github.com/milewski/nooken-snapmaker-u1-plugin/releases/download/v1.2.0/snapmaker-u1.zip",
   "setup": {
     "publisher": {
       "name": "Rafael Milewski",
@@ -27,15 +39,34 @@
   "local_service": {
     "port": 37462,
     "status_path": "/status",
-    "page_path": "/dashboard",
-    "command": "open-dashboard"
+    "command": "open-dashboard",
+    "ui": {
+      "entry": "monitor",
+      "action": "/ui/action",
+      "views": {
+        "monitor": {"title": "Snapmaker U1", "data": "/ui/monitor", "refresh": 2},
+        "printers": {"title": "Pair a printer", "data": "/ui/printers"},
+        "camera": {"title": "Printer camera", "image": "camera", "refresh": 0.5},
+        "preview": {"title": "Print preview", "image": "preview", "model": "/ui/model"}
+      },
+      "images": {
+        "camera": {"path": "/monitor/camera", "alt": "Live printer camera image"},
+        "illustration": {"path": "/ui/illustration", "alt": "Printer with the loaded spools and current print"},
+        "preview": {"path": "/thumbnail", "alt": "Open print preview"}
+      },
+      "widget": {"title": "Snapmaker U1", "image": "illustration", "shortcut": "camera", "icon": "video_camera"}
+    }
   },
   "models": [
     {
       "id": "snapmaker-u1-model",
       "name": "Snapmaker U1 printer",
       "asset": "models/snapmaker-u1.glb",
-      "icon": "docs/media/snapmaker-u1-icon.png"
+      "icon": "docs/media/snapmaker-u1-icon.png",
+      "build": {
+        "section": "Studio",
+        "command": "open-dashboard"
+      }
     }
   ],
   "media": [

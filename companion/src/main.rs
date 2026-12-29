@@ -1,3 +1,7 @@
+mod camera;
+mod illustration;
+mod model;
+mod native_ui;
 mod printer;
 
 use serde::{Deserialize, Serialize};
@@ -42,6 +46,9 @@ struct App {
     authority: String,
     state: Mutex<State>,
     suggestions: Vec<Value>,
+    camera: camera::Feed,
+    illustration: illustration::Cache,
+    model: model::Cache,
 }
 
 impl State {
@@ -63,12 +70,15 @@ impl State {
                 .as_u64()
                 .and_then(|value| u32::try_from(value).ok())
         };
-        let printer_state = match reading["state"].as_str() {
-            Some(
-                value @ ("printing" | "paused" | "complete" | "error" | "cancelled" | "not ready"),
-            ) => value,
-            _ => "standby",
-        };
+        let printer_state = reading["state"]
+            .as_str()
+            .filter(|state| {
+                matches!(
+                    *state,
+                    "printing" | "paused" | "complete" | "error" | "cancelled" | "not ready"
+                )
+            })
+            .unwrap_or("standby");
         let extruder = reading["head"]["extruder"].as_str();
         json!({
             "state": "ready",
@@ -87,6 +97,10 @@ impl State {
             .as_ref()
             .and_then(|result| result.as_ref().ok())
             .cloned();
+        if let Some(fields) = reading.as_mut().and_then(Value::as_object_mut) {
+            fields.remove("source");
+            fields.remove("job");
+        }
         if let Some(model) = reading
             .as_mut()
             .and_then(|reading| reading["model"].as_object_mut())
@@ -104,6 +118,48 @@ impl State {
             "suggestions": suggestions,
             "reading": reading,
             "error": error,
+        })
+    }
+
+    fn monitor(&self) -> Value {
+        let Some(Ok(reading)) = &self.reading else {
+            return json!({"connection": self.connection()});
+        };
+        let thumbnail = reading["model"]["image"].as_str();
+        let active_tool = TOOLS
+            .iter()
+            .position(|name| Some(*name) == reading["head"]["extruder"].as_str());
+        let filament = &reading["filament"];
+        let tools: Vec<_> = (0..TOOLS.len())
+            .map(|index| {
+                let heater = &reading["tools"][index];
+                let loaded = filament["filament_exist"][index].as_bool();
+                let mut tool = json!({"temperature":heater["temperature"],"target":heater["target"],"loaded":loaded});
+                if loaded != Some(false) {
+                    let material = filament["filament_type"][index]
+                        .as_str()
+                        .filter(|value| !value.eq_ignore_ascii_case("NONE"))
+                        .map(|value| value.chars().take(24).collect::<String>());
+                    let colors = illustration::colors(reading, index, material.is_some());
+                    tool["material"] = json!(material);
+                    tool["color"] = json!(colors.first());
+                    tool["colors"] = json!(colors);
+                }
+                tool
+            })
+            .collect();
+        let name = reading["file"]
+            .as_str()
+            .map(|value| value.chars().take(120).collect::<String>());
+        json!({
+            "connection": self.connection(),
+            "job": {"name": name,"state": reading["state"],"progress":reading["progress"],
+                "layer":reading["layer"],"layers":reading["layers"],"elapsed":reading["seconds"],
+                "speed":reading["speed"],"height":reading["model"]["height"],"layer_height":reading["model"]["layer_height"],
+                "estimated":reading["model"]["estimated"],"preview":thumbnail.is_some(),
+                "model":reading["source"].as_str().is_some_and(model::supported),
+                "key":thumbnail.map(|path| blake3::hash(path.as_bytes()).to_hex().to_string())},
+            "bed":reading["bed"],"tools":tools,"position":reading["head"]["position"],"active_tool":active_tool
         })
     }
 }
@@ -216,10 +272,40 @@ impl App {
                 SCRIPT.as_bytes().to_vec(),
             ),
             (&Method::Get, "/icon.png") => (200, "image/png", ICON.to_vec()),
-            (&Method::Get, "/status") => json_response(200, self.state.lock().unwrap().status()),
+            (&Method::Get, "/status") => {
+                let state = self.state.lock().unwrap();
+                let mut status = state.status();
+                status["widget"] = native_ui::widget(&state);
+                if let Some(diagram) = illustration::Diagram::new(&state) {
+                    status["widget"]["art"] = diagram.description();
+                    status["widget"]["notes"] = diagram.notes();
+                }
+                json_response(200, status)
+            }
             (&Method::Get, "/readings") => {
                 json_response(200, self.state.lock().unwrap().dashboard(&self.suggestions))
             }
+            (&Method::Get, "/ui/monitor") => {
+                json_response(200, native_ui::monitor(&self.state.lock().unwrap()))
+            }
+            (&Method::Get, "/ui/printers") => json_response(
+                200,
+                native_ui::printers(&self.state.lock().unwrap(), &self.suggestions),
+            ),
+            (&Method::Get, "/ui/illustration") => {
+                // Snapshot the reading before encoding so camera and polling stay independent.
+                let diagram = illustration::Diagram::new(&self.state.lock().unwrap());
+                match diagram {
+                    Some(diagram)
+                        if header("If-Match")
+                            .is_none_or(|tag| tag == format!("\"{}\"", diagram.key())) =>
+                    {
+                        image_response("image/png", diagram.png(&self.illustration))
+                    }
+                    _ => (412, "image/png", Vec::new()),
+                }
+            }
+            (&Method::Get, "/ui/model") => self.model.response(&self.state.lock().unwrap()),
             (&Method::Get, "/thumbnail") => {
                 let image = {
                     let state = self.state.lock().unwrap();
@@ -232,16 +318,33 @@ impl App {
                 };
                 image_response("image/png", image.and_then(|path| fs::read(path).ok()))
             }
-            (&Method::Get, "/camera") => {
+            (&Method::Get, "/camera" | "/monitor/camera") => {
                 let (host, generation) = {
                     let state = self.state.lock().unwrap();
                     (state.preferences.selected.clone(), state.generation)
                 };
-                let image = host.and_then(|host| printer::camera(&host).ok());
-                let current = self.state.lock().unwrap().generation == generation;
-                image_response("image/jpeg", image.filter(|_| current))
+                let content_type = if path == "/monitor/camera" {
+                    "image/png"
+                } else {
+                    "image/jpeg"
+                };
+                match host.map(|host| self.camera.latest(host, generation)) {
+                    Some(camera::Image::Frame(frame)) => {
+                        let current = self.state.lock().unwrap().generation == generation;
+                        let bytes = if path == "/monitor/camera" {
+                            &frame.png
+                        } else {
+                            &frame.jpeg
+                        };
+                        image_response(content_type, current.then(|| bytes.clone()))
+                    }
+                    Some(camera::Image::Waiting) => (204, content_type, Vec::new()),
+                    Some(camera::Image::Unavailable) => (503, content_type, Vec::new()),
+                    None => (404, content_type, Vec::new()),
+                }
             }
-            (&Method::Post, "/printers") => {
+            (&Method::Post, "/printers" | "/ui/action") => {
+                let native = path == "/ui/action";
                 if !request.body_length().is_some_and(|length| length <= 4096) {
                     json_response(413, json!({"error":"Printer settings are too large."}))
                 } else {
@@ -251,7 +354,15 @@ impl App {
                         .take(4096)
                         .read_to_end(&mut data)
                         .ok()
-                        .and_then(|_| serde_json::from_slice::<Change>(&data).ok());
+                        .and_then(|_| {
+                            if native {
+                                let mut raw: Value = serde_json::from_slice(&data).ok()?;
+                                raw["host"] = raw.get("value").cloned()?;
+                                serde_json::from_value::<Change>(raw).ok()
+                            } else {
+                                serde_json::from_slice::<Change>(&data).ok()
+                            }
+                        });
                     match change.map(|change| self.change(change)) {
                         Some(Ok(())) => json_response(200, json!({"saved":true})),
                         Some(Err(error)) => json_response(400, json!({"error":error})),
@@ -280,7 +391,11 @@ fn json_response(code: u16, value: Value) -> (u16, &'static str, Vec<u8>) {
 }
 
 fn respond(request: Request, code: u16, content_type: &str, content: Vec<u8>) {
-    let mut response = Response::from_data(content).with_status_code(StatusCode(code));
+    // These responses already have an exact length. Avoid chunked image
+    // transfers, which require many separate polls on lower frame rate HUDs.
+    let mut response = Response::from_data(content)
+        .with_chunked_threshold(usize::MAX)
+        .with_status_code(StatusCode(code));
     for (name, value) in [
         ("Content-Type", content_type),
         ("Cache-Control", "no-store"),
@@ -340,12 +455,17 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }),
         root,
         suggestions: printer::known(),
+        camera: camera::Feed::default(),
+        illustration: illustration::Cache::default(),
+        model: model::Cache::default(),
     });
     if let Some(host) = printer {
         app.change(Change::Pair { host })?;
     }
     let poller = Arc::clone(&app);
     std::thread::spawn(move || poller.poll());
+    let camera = Arc::clone(&app);
+    std::thread::spawn(move || camera.camera.run());
     println!("Snapmaker U1 dashboard: http://{}/dashboard", app.authority);
     // Keep status and settings responsive while a slow printer serves a camera frame.
     std::thread::scope(|scope| {

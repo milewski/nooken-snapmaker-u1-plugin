@@ -1,15 +1,27 @@
 # Snapmaker U1 for Nooken
 
-Follow a Snapmaker U1 print from Nooken's HUD. The local dashboard shows its camera, current and target temperatures, four hotends and filament spools, toolhead position, and the sliced print thumbnail when available.
+Follow a Snapmaker U1 print from Nooken's HUD. Click the printer on your island to see the print job, interactive 3D preview, live camera, bed temperature, four hotends and filament spools, and toolhead position inside Nooken.
 
-![The Snapmaker U1 dashboard with a simulated print](docs/media/snapmaker-u1-dashboard.png)
 
 ## Install in Nooken
 
-1. Download **snapmaker-u1.zip** from [the latest release](https://github.com/milewski/nooken-snapmaker-u1-plugin/releases/latest).
-2. In Nooken 0.1.0-beta or later, use **Settings → Integrations → Plugins** to import the ZIP. Enable **Snapmaker U1** and approve its local connection.
+1. In Nooken 0.2.2-beta or later, open **Settings → Integrations → Plugins**. Paste `https://github.com/milewski/nooken-snapmaker-u1-plugin`, review the requested local access and choose **Install**. You can also choose **Install from ZIP** and use **snapmaker-u1.zip** from [the releases page](https://github.com/milewski/nooken-snapmaker-u1-plugin/releases).
+2. Enable **Snapmaker U1** in its Settings page. Find the printer under **Builder → Studio** or choose **Build** in the plugin's Actions card. Place it on dry ground.
+3. With the companion running, hover the placed printer and click or press **E** to open its own window. **Open printer dashboard → Run** in plugin settings opens the same view. The printer stays on the island across sessions and blocks walking like other furniture.
 
-The plug-in can place the original printer design as a static island model. In the same settings panel, use **Place nearby** under **Snapmaker U1 printer**. The HUD reports progress, layer and active tool. Detailed readings, the live camera and the print thumbnail are in the dashboard.
+The **Snapmaker U1** card in **Edit HUD → Widgets** shows the current job, status and progress. While printing, it shows the estimated time left when available. After completion it shows how long the print took. At 360 px or wider, the illustrated card shows the slicer preview on the bed. Four dots match the loaded filaments. The two visible reels represent tools 1 and 2. Only the active visible reel turns while printing, and it stops on pause or when reduced motion is on. Hover to see materials and colors for all four tools.
+
+Click the card to open the monitor, or use the camera icon to go straight to the feed. Choose **Camera** in the monitor to see or pause the live feed. Disabling the plugin preserves the placed printer's footprint as an inactive placeholder.
+
+In the monitor, compare the bed and all four tools in **Temperatures & filament**. The active row shows the selected tool, even while idle. **Off** means the heater has a zero target. A dash means the printer has no reading for that field. The last panel shows print speed, model and layer heights, and the toolhead coordinates.
+
+## Inspect the print in 3D
+
+Click the thumbnail in the monitor. For jobs without a thumbnail, choose **Model**. Drag to turn the part, scroll to zoom at the pointer and hold Shift while dragging to pan. Double-click or use **Reset view** to fit it again. With the model focused, use the arrow keys to turn, + and − to zoom, and Home to reset. Esc returns to the monitor.
+
+The companion reads the selected job's `.gcode` file from Moonraker only when you open the preview. It reconstructs the whole sliced shape, including layers still to print, and uses slicer or filament colors when available. Travel moves, retractions and labeled supports or purge structures are excluded. Fine details can differ from the original CAD model.
+
+The companion keeps the current mesh in memory and sends only the model to Nooken. It never executes or saves the G-code. If the file is unavailable, exceeds 64 MiB or cannot be reconstructed within the preview limits, the window uses the slicer image when available.
 
 ## Start the companion
 
@@ -25,11 +37,11 @@ Keep it running while you want printer updates. Start it again after restarting 
 
 ## Pair your printer
 
-1. Choose **Open printer dashboard → Run** in the plugin's settings. You can also open [the local dashboard](http://127.0.0.1:37462/dashboard) in a browser running in the same environment.
+1. Open the printer inside Nooken and choose **Printers**.
 2. Enter the printer's LAN IPv4 address and choose **Pair**. Add `:PORT` for a custom Moonraker port. The default is `7125`. Compatible devices saved in local OrcaSlicer and Snapmaker Orca profiles appear as address suggestions.
-3. Select the printer to show in the HUD if you have several paired printers. Use **Start** to see camera frames where the printer firmware exposes its snapshot.
+3. If you have several paired printers, select one in **Saved printer** and choose **Open**. The HUD and monitor follow the selected printer.
 
-Pair your printer again if you used the old **Devices** settings. The companion saves printer selection locally and reads only the selected Moonraker printer. If Moonraker rejects access, check its LAN settings on the printer. No account or cloud connection is required.
+The companion stores printer selection locally. Opening **Camera** starts a LAN camera session and waits for fresh frames. Pausing or leaving the view stops the session after a short idle timeout. If Moonraker rejects access, check its LAN settings on the printer. No account or cloud connection is required. You can also manage saved printers in the [companion page](http://127.0.0.1:37462/dashboard).
 
 ## Build and test
 
@@ -46,4 +58,4 @@ python3 scripts/smoke.py companion/target/release/snapmaker-u1-companion
 
 The ZIP is written to `target/snapmaker-u1.zip`. To try a simulated print, start `python3 demo/moonraker.py` and pair `127.0.0.1:7126` from the local dashboard.
 
-The printer model comes from Nooken's original Snapmaker U1 artwork. Its mesh was simplified with glTF Transform to meet the ZIP plugin's triangle budget.
+The ZIP includes the [original printer geometry](assets/snapmaker/README.md) from Nooken's Blender source. Its 17 parts keep the original normals, pivots, and 73,048 triangles, including the four mounted reels. The plugin exports the Harbour paint, matte cardboard and translucent door as standard glTF materials. The island model has neutral windings. The HUD shows the current filament colors and active reel.
