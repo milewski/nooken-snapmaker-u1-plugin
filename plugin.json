@@ -3,8 +3,8 @@
   "name": "Snapmaker U1",
   "version": "1.2.0",
   "api": 1,
-  "min_game_version": "0.2.1-beta",
-  "description": "Follow your Snapmaker U1 print in the HUD and open its camera, temperatures, and spool information.",
+  "min_game_version": "0.2.2-beta",
+  "description": "Follow your Snapmaker U1 print in the HUD, inspect the sliced model in 3D and check the camera, temperatures and spools.",
   "category": "tools",
   "permissions": [
     "loopback_http"
@@ -47,12 +47,12 @@
         "monitor": {"title": "Snapmaker U1", "data": "/ui/monitor", "refresh": 2},
         "printers": {"title": "Pair a printer", "data": "/ui/printers"},
         "camera": {"title": "Printer camera", "image": "camera", "refresh": 0.5},
-        "preview": {"title": "Slicer preview", "image": "preview"}
+        "preview": {"title": "Print preview", "image": "preview", "model": "/ui/model"}
       },
       "images": {
         "camera": {"path": "/monitor/camera", "alt": "Live printer camera image"},
         "illustration": {"path": "/ui/illustration", "alt": "Printer with the loaded spools and current print"},
-        "preview": {"path": "/thumbnail", "alt": "Enlarge slicer preview"}
+        "preview": {"path": "/thumbnail", "alt": "Open print preview"}
       },
       "widget": {"title": "Snapmaker U1", "image": "illustration", "shortcut": "camera", "icon": "video_camera"}
     }

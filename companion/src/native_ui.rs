@@ -40,6 +40,8 @@ pub fn monitor(state: &State) -> Value {
             summary["image"] = json!("preview");
             summary["view"] = json!("preview");
             summary["key"] = job["key"].clone();
+        } else if job["model"] == true {
+            buttons.insert(0, json!({"label":"Model","view":"preview","icon":"build"}));
         }
     }
 
@@ -277,6 +279,23 @@ mod tests {
         assert_eq!(summary["progress"], card["progress"]);
         assert_eq!(summary["status"], card["status"]);
         assert_eq!(card["detail"], "28m 20s elapsed · Layer 40/40");
+    }
+
+    #[test]
+    fn model_action_uses_the_actual_source_even_if_the_name_is_truncated() {
+        let file = format!("{}.GCODE", "a".repeat(140));
+        let job = sample(json!({"file":file,"source":file,"model":{}}));
+        let ui = monitor(&job);
+        assert_eq!(ui["buttons"][0]["view"], "preview");
+        assert!(ui["blocks"][0].get("image").is_none());
+        let other = monitor(&sample(json!({"file":"part.bin","source":"part.bin"})));
+        assert!(
+            !other["buttons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|b| b["view"] == "preview")
+        );
     }
 
     #[test]

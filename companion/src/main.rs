@@ -1,5 +1,6 @@
 mod camera;
 mod illustration;
+mod model;
 mod native_ui;
 mod printer;
 
@@ -47,6 +48,7 @@ struct App {
     suggestions: Vec<Value>,
     camera: camera::Feed,
     illustration: illustration::Cache,
+    model: model::Cache,
 }
 
 impl State {
@@ -95,6 +97,10 @@ impl State {
             .as_ref()
             .and_then(|result| result.as_ref().ok())
             .cloned();
+        if let Some(fields) = reading.as_mut().and_then(Value::as_object_mut) {
+            fields.remove("source");
+            fields.remove("job");
+        }
         if let Some(model) = reading
             .as_mut()
             .and_then(|reading| reading["model"].as_object_mut())
@@ -151,6 +157,7 @@ impl State {
                 "layer":reading["layer"],"layers":reading["layers"],"elapsed":reading["seconds"],
                 "speed":reading["speed"],"height":reading["model"]["height"],"layer_height":reading["model"]["layer_height"],
                 "estimated":reading["model"]["estimated"],"preview":thumbnail.is_some(),
+                "model":reading["source"].as_str().is_some_and(model::supported),
                 "key":thumbnail.map(|path| blake3::hash(path.as_bytes()).to_hex().to_string())},
             "bed":reading["bed"],"tools":tools,"position":reading["head"]["position"],"active_tool":active_tool
         })
@@ -298,6 +305,7 @@ impl App {
                     _ => (412, "image/png", Vec::new()),
                 }
             }
+            (&Method::Get, "/ui/model") => self.model.response(&self.state.lock().unwrap()),
             (&Method::Get, "/thumbnail") => {
                 let image = {
                     let state = self.state.lock().unwrap();
@@ -449,6 +457,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         suggestions: printer::known(),
         camera: camera::Feed::default(),
         illustration: illustration::Cache::default(),
+        model: model::Cache::default(),
     });
     if let Some(host) = printer {
         app.change(Change::Pair { host })?;

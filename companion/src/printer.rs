@@ -110,7 +110,7 @@ fn get(agent: &ureq::Agent, url: &Url) -> Result<Value, String> {
     Ok(msg["result"].take())
 }
 
-fn thumbnail_url(base: &Url, filename: &str, relative: &str) -> Option<Url> {
+fn file_url(base: &Url, filename: &str, relative: &str) -> Option<Url> {
     let dir = filename.rsplit_once('/').map_or("", |(s, _)| s);
     let mut url = base.join("server/files/gcodes").ok()?;
 
@@ -122,7 +122,10 @@ fn thumbnail_url(base: &Url, filename: &str, relative: &str) -> Option<Url> {
                 continue;
             }
 
-            if segment == ".." || segment.contains([':', '\\', '\0']) {
+            if segment == ".."
+                || segment.contains([':', '\\', '\0'])
+                || segment.chars().any(char::is_control)
+            {
                 return None;
             }
 
@@ -146,7 +149,7 @@ fn preview(
         .iter()
         .filter(|i| i["width"].as_u64().is_some_and(|n| n <= 1024))
         .max_by_key(|i| i["width"].as_u64())?;
-    let url = thumbnail_url(base, name, best["relative_path"].as_str()?)?;
+    let url = file_url(base, name, best["relative_path"].as_str()?)?;
     let path = dir.join(format!("{key}.png"));
 
     if path.exists() {
@@ -209,12 +212,27 @@ fn metadata(agent: &ureq::Agent, base: &Url, dir: &Path, name: &str, job: &str) 
 }
 
 fn client() -> ureq::Agent {
+    client_with_timeout(Duration::from_millis(2600))
+}
+
+fn client_with_timeout(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_millis(2600)))
+        .timeout_global(Some(timeout))
         .proxy(None)
         .max_redirects(0)
         .build()
         .into()
+}
+
+pub fn gcode(host: &str, file: &str) -> Option<Vec<u8>> {
+    let base = base_url(host).ok()?;
+    let url = file_url(&base, "", file)?;
+    read(
+        &client_with_timeout(Duration::from_secs(20)),
+        &url,
+        64 * 1024 * 1024,
+    )
+    .ok()
 }
 
 pub fn camera(host: &str) -> Result<Vec<u8>, String> {
@@ -296,7 +314,7 @@ pub fn query(root: &Path, host: &str) -> Result<Value, String> {
 
     Ok(
         json!({"host":host,"state":state, "progress":s["virtual_sdcard"]["progress"].as_f64().map(|n| n.clamp(0.,1.)),
-        "file":file.split('/').next_back().unwrap_or(""),"seconds":seconds,"layer":p["info"]["current_layer"],"layers":p["info"]["total_layer"],
+        "source":file,"job":job.to_string(),"file":file.split('/').next_back().unwrap_or(""),"seconds":seconds,"layer":p["info"]["current_layer"],"layers":p["info"]["total_layer"],
         "bed":s["heater_bed"],"tools":hotends,"head":s["toolhead"],"speed":s["gcode_move"]["speed_factor"],"model":meta,
         "filament":s["print_task_config"]}),
     )
@@ -322,10 +340,15 @@ mod tests {
 
         let url = base_url("10.1.1.4").unwrap();
 
-        assert!(thumbnail_url(&url, "path/name", "../secrets").is_none());
+        assert!(file_url(&url, "path/name", "../secrets").is_none());
+        assert!(file_url(&url, "", "folder/../outside.gcode").is_none());
+        assert_eq!(
+            file_url(&url, "", "parts/A #1.gcode").unwrap().path(),
+            "/server/files/gcodes/parts/A%20%231.gcode"
+        );
 
         assert_eq!(
-            thumbnail_url(&url, "folder/name.gcode", ".thumbs/April 2.png")
+            file_url(&url, "folder/name.gcode", ".thumbs/April 2.png")
                 .unwrap()
                 .path(),
             "/server/files/gcodes/folder/.thumbs/April%202.png"

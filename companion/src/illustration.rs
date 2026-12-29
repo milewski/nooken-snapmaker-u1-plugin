@@ -21,7 +21,7 @@ const COLUMNS: u32 = 6;
 const ROWS: u32 = 5;
 const FRAMES: u32 = COLUMNS * ROWS;
 
-fn rgb(value: &str) -> Option<String> {
+pub(super) fn rgb(value: &str) -> Option<String> {
     let hex = value.trim().trim_start_matches('#');
     if !matches!(hex.len(), 6 | 8)
         || !hex.bytes().all(|b| b.is_ascii_hexdigit())
@@ -32,7 +32,7 @@ fn rgb(value: &str) -> Option<String> {
     Some(format!("#{}", &hex[..6]))
 }
 
-fn slot(data: &Value, index: usize) -> Option<&str> {
+pub(super) fn slot(data: &Value, index: usize) -> Option<&str> {
     if let Some(line) = data.as_str() {
         line.split(';').nth(index)
     } else {

@@ -4,6 +4,7 @@
 import argparse
 from contextlib import contextmanager
 import json
+import struct
 from pathlib import Path
 import subprocess
 import sys
@@ -66,7 +67,7 @@ def wait_for_image(base, path):
         if image:
             return image
         time.sleep(.25)
-    raise AssertionError("A fresh camera frame never arrived")
+    raise AssertionError(f"No data arrived from {path}")
 
 
 def main():
@@ -79,6 +80,7 @@ def main():
         with serve(companion, "dashboard: ") as dashboard:
             base = dashboard.removesuffix("/dashboard")
             assert get_json(base, "/status")["state"] == "unpaired"
+            expect_error(base, "/ui/model", 404)
             assert get_json(base, "/ui/printers")["blocks"][1]["type"] == "form"
             assert b"Filament and hotends" in response(base, "/dashboard")
             expect_error(base, "/status", 403, headers={"Host": "elsewhere.invalid"})
@@ -106,8 +108,23 @@ def main():
             assert len(job["tools"]) == 4
             assert job["filament"]["filament_type"] == ["PLA", "PETG", "PLA+", "PLA"]
             assert job["model"]["thumbnail"] and "image" not in job["model"]
+            assert "job" not in job and "source" not in job
             assert job["model"]["estimated"] == 5800
             assert response(base, "/thumbnail").startswith(b"\x89PNG")
+            assert get_json("http://" + printer, "/demo/files")["result"]["reads"] == 0
+            glb = wait_for_image(base, "/ui/model")
+            assert len(glb) <= 8 * 1024**2
+            magic, version, size, length, kind = struct.unpack_from("<4sIII4s", glb)
+            assert (magic, version, size, kind) == (b"glTF", 2, len(glb), b"JSON")
+            scene = json.loads(glb[20:20+length])
+            assert scene["asset"]["version"] == "2.0" and scene["meshes"]
+            assert b"Toadstool" not in glb and b".gcode" not in glb
+            assert all(0 < a["count"] <= 90000 for a in scene["accessors"])
+            primitives = scene["meshes"][0]["primitives"]
+            assert 0 < sum(scene["accessors"][p["indices"]]["count"] for p in primitives) <= 3 * 75000
+            assert all("COLOR_0" in p["attributes"] for p in primitives)
+            assert response(base, "/ui/model") == glb
+            assert get_json("http://" + printer, "/demo/files")["result"]["reads"] == 1
             monitor = get_json(base, "/ui/monitor")
             summary, temperatures, details = monitor["blocks"]
             assert summary["status"] == "Printing" and summary["image"] == "preview"
@@ -134,7 +151,8 @@ def main():
             response(base, "/printers", body={"action": "forget", "host": printer}, headers={"Origin": base})
             assert get_json(base, "/status")["state"] == "unpaired"
             expect_error(base, "/camera", 404)
-    print("Pairing, persisted settings, HUD data, four hotends and spools, thumbnail, and camera passed.")
+            expect_error(base, "/ui/model", 404)
+    print("Pairing, settings, HUD, four tools, thumbnail, on-demand 3D model, cache and camera passed.")
 
 
 if __name__ == "__main__":

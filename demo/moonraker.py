@@ -11,13 +11,49 @@ from pathlib import Path
 import struct
 import threading
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 
 FILENAME = "Toadstool cottage.gcode"
 THUMBNAIL = ".thumbs/toadstool.png"
 LAYERS = 811
 ESTIMATED_SECONDS = 5800
+
+
+def sample_paths() -> bytes:
+    """Synthetic outlines for the demo only. Never send these to a printer."""
+    scale = 209 / 60
+    lines = ["G90", "M83", ";TYPE:Outer wall", ";WIDTH:0.65", f";HEIGHT:{209 / LAYERS}"]
+    for layer in range(1, LAYERS + 1):
+        z = layer * 60 / LAYERS
+        radius = 20 if z <= 3 else 10 + 4 * ((32 - z) / 29) ** 2
+        if z > 32:
+            radius = 26 * math.sqrt(max(.0001, 1 - ((z - 32) / 28) ** 2))
+        lines += [";LAYER_CHANGE", f"G0 Z{z * scale:.4f}"]
+        previous = None
+        for step in range(97):
+            angle = step * math.tau / 96
+            x, y = radius * math.cos(angle), radius * math.sin(angle)
+            tool = 2 if z <= 3 else 0
+            if z > 32:
+                tool = 3
+                for azimuth, height in ((-.9, 43), (-1.9, 48), (-2.8, 39), (.3, 51), (1.6, 39), (2.6, 52)):
+                    if (radius * math.sin((angle - azimuth) / 2) * 2) ** 2 + (z - height) ** 2 < 17:
+                        tool = 0
+            elif z > 3 and y < 0 and abs(x) < 5 and z < 17 + math.sqrt(25 - x * x):
+                tool = 1 if x * x + (z - 16) ** 2 > 6 else 0
+            if tool != previous:
+                lines.append(f"T{tool}")
+                previous = tool
+            lines.append(f"G1 X{x*scale+130:.3f} Y{y*scale+130:.3f}" + (" E0.1" if step else ""))
+        # Solid layers close the base, underside and shallow crown of the cap.
+        if layer == 1 or abs(z - 3) < .08 or abs(z - 32) < .08 or z >= 57:
+            radius *= scale
+            for i in range(math.ceil(radius * 2)):
+                d = math.sqrt(radius * radius - i * i / 4)
+                for sign in (-1, 1):
+                    lines.extend([f"G0 X{130-d:.3f} Y{130+sign*i/2}", f"G1 X{130+d:.3f} E1"])
+    return "\n".join(lines).encode()
 
 
 def job_status(elapsed: float, duration: float) -> dict:
@@ -69,9 +105,11 @@ def main() -> None:
     started = time.monotonic()
     active = set()
     lock = threading.Lock()
+    paths = sample_paths()
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        reads = 0
 
         def send_result(self, result: dict) -> None:
             self.send_body("application/json", json.dumps({"result": result}).encode())
@@ -100,6 +138,12 @@ def main() -> None:
                 })
             elif target.path == f"/server/files/gcodes/{THUMBNAIL}":
                 self.send_body("image/png", thumbnail)
+            elif unquote(target.path) == f"/server/files/gcodes/{FILENAME}":
+                with lock:
+                    Handler.reads += 1
+                self.send_body("text/plain", paths)
+            elif target.path == "/demo/files":
+                self.send_result({"reads": Handler.reads})
             elif target.path == "/server/files/camera/monitor.jpg":
                 with lock:
                     live = bool(active)
