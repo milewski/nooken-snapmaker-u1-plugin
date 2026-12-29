@@ -1,4 +1,18 @@
-# Original miniature print platform
+# Printer artwork
+
+[printer.blend](printer.blend) is the editable printer from [Nooken revision d73c28a6](https://github.com/nooken-dev/nooken/blob/d73c28a6277677b08adef31e0546f5d3e356eefa/assets/studio/printer.blend). The [exporter](../../scripts/finish_model.py) is adapted from the same revision's studio exporter. See [Nooken's license](NOOKEN-LICENSE).
+
+Open the scene in Blender 5.2. Keep the 17 part IDs, object pivots, corner normals, `Underpaint` colors and `Finish and movement` UVs intact. The original triangle layout keeps the flange, slots and hub separate. Global mesh simplification distorts the planar reel faces. The source uses metres, and the full printer measures about 1.094 m wide, 0.930 m deep and 1.360 m tall before placement.
+
+Run these commands from the plugin root. The second export checks the shipped GLB byte for byte. The ZIP builder reads the checked-in GLB and does not require Blender.
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P scripts/finish_model.py
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P scripts/finish_model.py -- --check
+python3 scripts/build.py
+```
+
+## Original miniature print platform
 
 [print_bed.blend](print_bed.blend) is the source for the platform used by the original bundled printer. The standalone package places the printer model from [models/](../../models/) and shows the current print thumbnail in the dashboard.
 

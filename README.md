@@ -50,4 +50,4 @@ python3 scripts/smoke.py companion/target/release/snapmaker-u1-companion
 
 The ZIP is written to `target/snapmaker-u1.zip`. To try a simulated print, start `python3 demo/moonraker.py` and pair `127.0.0.1:7126` from the local dashboard.
 
-The printer model comes from Nooken's original Snapmaker U1 artwork. Its mesh was simplified with glTF Transform to fit the ZIP plugin's triangle budget. `scripts/finish_model.py` bakes the original Harbour dyes and the translucent door into standard glTF materials from the unpainted v1.1.0 model.
+The ZIP includes the [original printer geometry](assets/snapmaker/README.md) from Nooken's Blender source. Its 17 parts keep the original normals, pivots, and 73,048 triangles, including the four mounted reels. The plugin exports the Harbour paint, matte cardboard and translucent door as standard glTF materials. The island model has neutral windings. The HUD shows the current filament colors and active reel.

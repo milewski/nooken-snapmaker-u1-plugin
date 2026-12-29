@@ -1,13 +1,23 @@
-"""Bake the printer's Harbour finish into a self-contained GLB.
+"""Export the original printer from Blender 5.2 without simplifying its moving parts.
 
-The source is the reduced mesh with the original Nooken dye indices in UV.x.
-The ZIP guest uses standard glTF materials for paint and glazing.
+Adapted from Nooken's scripts/art/export_props.py, revision d73c28a6.
+See assets/snapmaker/NOOKEN-LICENSE for the source and model license.
+Run blender -b --factory-startup --disable-autoexec --python-exit-code 1
+    -P scripts/finish_model.py [-- --check]
 """
 
-import argparse
 import json
 from pathlib import Path
 import struct
+import sys
+
+import bpy
+import numpy as np
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "assets/snapmaker/printer.blend"
+OUTPUT = ROOT / "models/snapmaker-u1.glb"
 
 HARBOUR = """
 ffffff b97440 e7a667 7b4536 fff1d7 45bbae 226b70 f78153 ffd661 fff6e0
@@ -15,64 +25,173 @@ ffffff b97440 e7a667 7b4536 fff1d7 45bbae 226b70 f78153 ffd661 fff6e0
 """.split()
 
 
-def linear(value):
-    srgb = value / 255
-    return srgb / 12.92 if srgb <= 0.04045 else ((srgb + 0.055) / 1.055) ** 2.4
+def enamel(name, roughness):
+    return {"name": name, "pbrMetallicRoughness": {
+        "metallicFactor": 0, "roughnessFactor": roughness,
+    }}
 
 
-def finish(source):
-    magic, version, size, json_size, json_magic = struct.unpack_from("<5I", source)
-    if (magic, version, size, json_magic) != (0x46546C67, 2, len(source), 0x4E4F534A):
-        raise ValueError("Expected a binary glTF 2.0 printer model")
-    model = json.loads(source[20 : 20 + json_size])
-    data = bytearray(source[28 + json_size :])
-    palette = [tuple(map(linear, bytes.fromhex(dye))) for dye in HARBOUR]
-    materials = model["materials"]
-    if len(materials) != 1 or materials[0]["name"] != "Glaze":
-        raise ValueError("Expected the original dye-indexed material")
-    materials[0]["name"] = "Harbour paint"
-    glass = len(materials)
-    materials.append({
-        "name": "Printer glazing",
-        "alphaMode": "BLEND",
-        "doubleSided": True,
-        "pbrMetallicRoughness": {
-            "baseColorFactor": [0.51, 0.85, 0.96, 0.105],
-            "roughnessFactor": 0.16,
-            "metallicFactor": 0.0,
-        },
-    })
+MATERIALS = [
+    enamel("Harbour paint", .49),
+    {"name": "Printer glazing", "alphaMode": "BLEND", "doubleSided": True,
+     "pbrMetallicRoughness": {"baseColorFactor": [.51, .85, .96, .105],
+                              "roughnessFactor": .16, "metallicFactor": 0}},
+    enamel("Cardboard reels", .91),
+]
 
-    for node in model["nodes"]:
-        for primitive in model["meshes"][node["mesh"]]["primitives"]:
-            attrs = primitive["attributes"]
-            if node["name"] == "Glass":
-                del attrs["COLOR_0"]
-                primitive["material"] = glass
-                continue
-            color = model["accessors"][attrs["COLOR_0"]]
-            uv = model["accessors"][attrs["TEXCOORD_0"]]
-            view = model["bufferViews"][color["bufferView"]]
-            if not (color["componentType"] == 5121 and color.get("normalized")
-                    and uv["componentType"] == 5126 and color["bufferView"] == uv["bufferView"]
-                    and color["count"] == uv["count"]):
-                raise ValueError("Expected interleaved dye coordinates and normalized colors")
-            for vertex in range(color["count"]):
-                start = view.get("byteOffset", 0) + vertex * view["byteStride"]
-                dye = int(struct.unpack_from("<f", data, start + uv["byteOffset"])[0])
-                offset = start + color["byteOffset"]
-                for channel, pigment in enumerate(palette[max(0, min(dye, 20))]):
-                    data[offset + channel] = round(data[offset + channel] * pigment)
 
-    table = json.dumps(model, separators=(",", ":")).encode()
-    table += b" " * (-len(table) % 4)
-    return (struct.pack("<5I", magic, version, 28 + len(table) + len(data), len(table), json_magic)
-            + table + struct.pack("<2I", len(data), 0x004E4942) + data)
+def harbour(colors, uv):
+    srgb = np.array([list(bytes.fromhex(hex_color)) for hex_color in HARBOUR]) / 255
+    dyes = np.where(srgb <= .04045, srgb / 12.92, ((srgb + .055) / 1.055) ** 2.4)
+    ink = dyes[uv[:, 0].astype(int).clip(0, len(dyes) - 1)]
+    # The winding uses U for the position across the filament. Match Glaze's
+    # neutral finish when no live band colors are bound to the world model.
+    ink[uv[:, 1].astype(int) == 20] = .36
+    colors[:, :3] = np.rint(colors[:, :3] * ink)
+    return colors
+
+
+def read(data, field, width, dtype=np.float32):
+    values = np.empty(len(data) * width, dtype=dtype)
+    data.foreach_get(field, values)
+    return values.reshape(-1, width)
+
+
+def y_up(points):
+    return points[:, [0, 2, 1]] * np.array([1, 1, -1], dtype=np.float32)
+
+
+def geometry(mesh):
+    mesh.calc_loop_triangles()
+    triangles = mesh.loop_triangles
+    loops = read(triangles, "loops", 3, np.int32)
+    # Only faces completely buried inside the same rigid assembly are marked.
+    # Keep those faces in the source so a part can be moved or cut open later.
+    interior = mesh.attributes.get("Interior")
+    if interior:
+        hidden = read(interior.data, "value", 1, np.bool_).ravel()
+        polygons = read(triangles, "polygon_index", 1, np.int32).ravel()
+        loops = loops[~hidden[polygons]]
+    corners = loops.ravel()
+    vertex_ids = read(mesh.loops, "vertex_index", 1, np.int32).ravel()
+    positions = y_up(read(mesh.vertices, "co", 3))[vertex_ids[corners]]
+    normals = y_up(read(mesh.corner_normals, "vector", 3))[corners]
+    uv = read(mesh.uv_layers["Finish and movement"].data, "uv", 2)[corners]
+    uv[:, 1] = 1 - uv[:, 1]
+    paint = read(mesh.color_attributes["Underpaint"].data, "color", 4)[corners]
+    values = np.column_stack((positions, normals, uv, paint))
+    if not len(values) or not np.isfinite(values).all():
+        raise ValueError(f"Empty or non-finite mesh {mesh.name}")
+    if np.max(np.abs(np.linalg.norm(normals, axis=1) - 1)) > .001:
+        raise ValueError(f"Invalid corner normals on {mesh.name}")
+
+    # A face repeated with different corner normals still fights for the same depth.
+    _, point_ids = np.unique(positions, axis=0, return_inverse=True)
+    faces = np.sort(point_ids.reshape(-1, 3), axis=1)
+    if len(np.unique(faces, axis=0)) != len(faces):
+        raise ValueError(f"Overlapping duplicate triangles on {mesh.name}")
+
+    # Keep the first-use order. A point shared across two different finishes or
+    # hard normals must expand to separate render vertices in the index buffer.
+    _, first, inverse = np.unique(values, axis=0, return_index=True, return_inverse=True)
+    order = np.argsort(first)
+    rows = first[order]
+    remap = np.empty(len(rows), dtype=np.uint16 if len(rows) < 65536 else np.uint32)
+    remap[order] = np.arange(len(rows))
+    colors = np.rint(np.clip(paint[rows], 0, 1) * 255).astype(np.uint8)
+    return positions[rows], normals[rows], uv[rows], colors, remap[inverse.ravel()]
+
+
+class Model:
+    def __init__(self):
+        self.data = bytearray()
+        self.views = []
+        self.accessors = []
+        self.meshes = []
+        self.nodes = []
+
+    def add(self, values, *, bounds=False):
+        self.data.extend(b"\0" * (-len(self.data) % 4))
+        index = values.ndim == 1
+        accessor = {
+            "bufferView": len(self.views),
+            "componentType": {"uint8": 5121, "uint16": 5123, "uint32": 5125,
+                              "float32": 5126}[values.dtype.name],
+            "count": len(values),
+            "type": "SCALAR" if index else f"VEC{values.shape[1]}",
+        }
+        if bounds:
+            accessor["min"] = values.min(axis=0).tolist()
+            accessor["max"] = values.max(axis=0).tolist()
+        if values.dtype == np.uint8:
+            accessor["normalized"] = True
+        self.views.append({
+            "buffer": 0, "byteOffset": len(self.data), "byteLength": values.nbytes,
+            "target": 34963 if index else 34962,
+        })
+        self.accessors.append(accessor)
+        self.data.extend(values.tobytes())
+        return len(self.accessors) - 1
+
+    def part(self, obj):
+        if obj.parent or not np.allclose(np.array(obj.matrix_world)[:3, :3], np.eye(3)):
+            raise ValueError(f"Apply scale and rotation and keep {obj.name} unparented")
+        position, normal, uv, color, indices = geometry(obj.data)
+        primitive = {
+            "attributes": {
+                "POSITION": self.add(position, bounds=True),
+                "NORMAL": self.add(normal),
+                "TEXCOORD_0": self.add(uv),
+            },
+            "indices": self.add(indices),
+            "material": 0,
+        }
+        if obj.name == "Glass":
+            primitive["material"] = 1
+        else:
+            primitive["attributes"]["COLOR_0"] = self.add(harbour(color, uv))
+            if obj.name.startswith("Spool"):
+                primitive["material"] = 2
+        node = {"mesh": len(self.meshes), "name": obj.name}
+        origin = y_up(np.array([obj.location], dtype=np.float32))[0]
+        if origin.any():
+            node["translation"] = origin.tolist()
+        self.nodes.append(node)
+        self.meshes.append({"name": obj.name + "Mesh",
+                            "primitives": [primitive]})
+
+    def encode(self):
+        doc = {
+            "asset": {"version": "2.0", "generator": "Blender / Snapmaker U1"},
+            "scene": 0, "scenes": [{"nodes": list(range(len(self.nodes)))}],
+            "nodes": self.nodes, "meshes": self.meshes, "materials": MATERIALS,
+            "accessors": self.accessors, "bufferViews": self.views,
+            "buffers": [{"byteLength": len(self.data)}],
+        }
+        blob = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
+        blob += b" " * (-len(blob) % 4)
+        self.data.extend(b"\0" * (-len(self.data) % 4))
+        size = 28 + len(blob) + len(self.data)
+        return (struct.pack("<4sIII4s", b"glTF", 2, size, len(blob), b"JSON") + blob
+                + struct.pack("<I4s", len(self.data), b"BIN\0") + self.data)
+
+
+def export(check):
+    bpy.ops.wm.open_mainfile(filepath=str(SOURCE), load_ui=False, use_scripts=False)
+    parts = [o for o in bpy.context.scene.objects if o.type == "MESH" and "GLTF part" in o]
+    if len(parts) != 17 or len({o["GLTF part"] for o in parts}) != len(parts):
+        raise ValueError("Expected all 17 printer parts with unique IDs")
+    model = Model()
+    for obj in sorted(parts, key=lambda o: o["GLTF part"]):
+        model.part(obj)
+    packed = model.encode()
+    if check:
+        if OUTPUT.read_bytes() != packed:
+            raise ValueError("Re-export printer.blend to update the installable model")
+    else:
+        OUTPUT.write_bytes(packed)
+    print(OUTPUT.name, len(parts), "parts", len(packed), "bytes")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path)
-    parser.add_argument("output", type=Path)
-    args = parser.parse_args()
-    args.output.write_bytes(finish(args.source.read_bytes()))
+    export("--check" in sys.argv)

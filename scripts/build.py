@@ -28,6 +28,7 @@ def main():
     ], check=True)
     entries = {
         "plugin.json": ROOT / "plugin.json",
+        "LICENSE.txt": ROOT / "assets/snapmaker/NOOKEN-LICENSE",
         manifest["wasm"]: TARGET / "wasm32-unknown-unknown/release/nooken_snapmaker.wasm",
         manifest["icon"]: ROOT / manifest["icon"],
     }
