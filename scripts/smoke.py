@@ -86,6 +86,13 @@ def main():
             assert job["model"]["estimated"] == 5800
             assert response(base, "/thumbnail").startswith(b"\x89PNG")
             assert response(base, "/camera").startswith(b"\xff\xd8\xff")
+            monitor = get_json(base, "/monitor")
+            assert monitor["connection"] == "ready" and monitor["job"]["layers"] == 811
+            assert monitor["bed"] == {"temperature": 58.0, "target": 58.0}
+            assert monitor["job"]["preview"] and len(monitor["tools"]) == 4
+            assert [tool["material"] for tool in monitor["tools"]] == ["PLA", "PETG", "PLA+", "PLA"]
+            assert monitor["tools"][2]["color"] == "#2B9686"
+            assert response(base, "/monitor/camera").startswith(b"\x89PNG")
         with serve(companion, "dashboard: ") as dashboard:
             base = dashboard.removesuffix("/dashboard")
             assert wait_ready(base)["printer_state"] == "printing"

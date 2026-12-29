@@ -1,16 +1,15 @@
 # Snapmaker U1 for Nooken
 
-Follow a Snapmaker U1 print from Nooken's HUD. The local dashboard shows its camera, current and target temperatures, four hotends and filament spools, toolhead position, and the sliced print thumbnail when available.
+Follow a Snapmaker U1 print from Nooken's HUD. Click the printer on your island to see the print job, slicer preview, live camera, bed temperature, four hotends and filament spools, and toolhead position inside Nooken.
 
-![The Snapmaker U1 dashboard with a simulated print](docs/media/snapmaker-u1-dashboard.png)
 
 ## Install in Nooken
 
 1. In Nooken 0.1.1-beta or later, open **Settings → Integrations → Plugins**. Paste `https://github.com/milewski/nooken-snapmaker-u1-plugin`, review the requested local access and choose **Install**. You can also choose **Install from ZIP** and use **snapmaker-u1.zip** from [the releases page](https://github.com/milewski/nooken-snapmaker-u1-plugin/releases).
 2. Enable **Snapmaker U1** in its Settings page. Find the printer under **Builder → Studio** or choose **Build** in the plugin's Actions card. Place it on dry ground.
-3. With the companion running, hover the placed printer and click or press **E** to open its dashboard. The printer stays on the island across sessions and blocks walking like other furniture.
+3. With the companion running and paired, hover the placed printer and click or press **E** to open its native print monitor. **Open printer dashboard → Run** in plugin settings opens the same view. The printer stays on the island across sessions and blocks walking like other furniture.
 
-The HUD reports progress, layer and active tool. The dashboard shows the live camera, the print thumbnail and detailed readings. Disabling the plugin preserves the placed printer's footprint as an inactive placeholder.
+The HUD reports progress, layer and active tool. Choose **Camera** in the monitor to see or pause the live feed, and click the print thumbnail for a larger slicer preview. Disabling the plugin preserves the placed printer's footprint as an inactive placeholder.
 
 ## Start the companion
 
@@ -26,7 +25,7 @@ Keep it running while you want printer updates. Start it again after restarting 
 
 ## Pair your printer
 
-1. Choose **Open printer dashboard → Run** in the plugin's settings. You can also open [the local dashboard](http://127.0.0.1:37462/dashboard) in a browser running in the same environment.
+1. Open [the companion setup page](http://127.0.0.1:37462/dashboard) in a browser running in the same environment.
 2. Enter the printer's LAN IPv4 address and choose **Pair**. Add `:PORT` for a custom Moonraker port. The default is `7125`. Compatible devices saved in local OrcaSlicer and Snapmaker Orca profiles appear as address suggestions.
 3. Select the printer to show in the HUD if you have several paired printers. Use **Start** to see camera frames where the printer firmware exposes its snapshot.
 

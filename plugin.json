@@ -27,8 +27,13 @@
   "local_service": {
     "port": 37462,
     "status_path": "/status",
-    "page_path": "/dashboard",
-    "command": "open-dashboard"
+    "command": "open-dashboard",
+    "panel": {
+      "type": "print_monitor",
+      "readings": "/monitor",
+      "camera": "/monitor/camera",
+      "preview": "/thumbnail"
+    }
   },
   "models": [
     {

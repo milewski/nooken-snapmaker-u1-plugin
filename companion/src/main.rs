@@ -106,6 +106,50 @@ impl State {
             "error": error,
         })
     }
+
+    fn monitor(&self) -> Value {
+        let Some(Ok(reading)) = &self.reading else {
+            return json!({"connection": self.connection()});
+        };
+        let thumbnail = reading["model"]["image"].as_str();
+        let active_tool = TOOLS
+            .iter()
+            .position(|name| Some(*name) == reading["head"]["extruder"].as_str());
+        let filament = &reading["filament"];
+        let tools: Vec<_> = (0..TOOLS.len())
+            .map(|index| {
+                let heater = &reading["tools"][index];
+                let loaded = filament["filament_exist"][index].as_bool();
+                let mut tool = json!({"temperature":heater["temperature"],"target":heater["target"],"loaded":loaded});
+                if loaded != Some(false) {
+                    let material = filament["filament_type"][index]
+                        .as_str()
+                        .filter(|value| !value.eq_ignore_ascii_case("NONE"))
+                        .map(|value| value.chars().take(24).collect::<String>());
+                    let color = filament["filament_color_rgba"][index]
+                        .as_str()
+                        .map(|value| value.trim_start_matches('#'))
+                        .filter(|value| matches!(value.len(), 6 | 8) && value.bytes().all(|b| b.is_ascii_hexdigit()))
+                        .map(|value| format!("#{}", &value[..6]));
+                    tool["material"] = json!(material);
+                    tool["color"] = json!(color);
+                }
+                tool
+            })
+            .collect();
+        let name = reading["file"]
+            .as_str()
+            .map(|value| value.chars().take(120).collect::<String>());
+        json!({
+            "connection": self.connection(),
+            "job": {"name": name,"state": reading["state"],"progress":reading["progress"],
+                "layer":reading["layer"],"layers":reading["layers"],"elapsed":reading["seconds"],
+                "speed":reading["speed"],"height":reading["model"]["height"],"layer_height":reading["model"]["layer_height"],
+                "estimated":reading["model"]["estimated"],"preview":thumbnail.is_some(),
+                "key":thumbnail.map(|path| blake3::hash(path.as_bytes()).to_hex().to_string())},
+            "bed":reading["bed"],"tools":tools,"position":reading["head"]["position"],"active_tool":active_tool
+        })
+    }
 }
 
 impl App {
@@ -220,6 +264,7 @@ impl App {
             (&Method::Get, "/readings") => {
                 json_response(200, self.state.lock().unwrap().dashboard(&self.suggestions))
             }
+            (&Method::Get, "/monitor") => json_response(200, self.state.lock().unwrap().monitor()),
             (&Method::Get, "/thumbnail") => {
                 let image = {
                     let state = self.state.lock().unwrap();
@@ -232,14 +277,22 @@ impl App {
                 };
                 image_response("image/png", image.and_then(|path| fs::read(path).ok()))
             }
-            (&Method::Get, "/camera") => {
+            (&Method::Get, "/camera" | "/monitor/camera") => {
                 let (host, generation) = {
                     let state = self.state.lock().unwrap();
                     (state.preferences.selected.clone(), state.generation)
                 };
                 let image = host.and_then(|host| printer::camera(&host).ok());
                 let current = self.state.lock().unwrap().generation == generation;
-                image_response("image/jpeg", image.filter(|_| current))
+                let image = image.filter(|_| current);
+                if path == "/monitor/camera" {
+                    image_response(
+                        "image/png",
+                        image.as_deref().and_then(printer::monitor_frame),
+                    )
+                } else {
+                    image_response("image/jpeg", image)
+                }
             }
             (&Method::Post, "/printers") => {
                 if !request.body_length().is_some_and(|length| length <= 4096) {

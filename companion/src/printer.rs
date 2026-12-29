@@ -228,6 +228,20 @@ pub fn camera(host: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+pub fn monitor_frame(jpeg: &[u8]) -> Option<Vec<u8>> {
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(jpeg), image::ImageFormat::Jpeg);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(2160);
+    limits.max_alloc = Some(48 * 1024 * 1024);
+    reader.limits(limits);
+    let frame = reader.decode().ok()?.thumbnail(1024, 768);
+    let mut png = std::io::Cursor::new(Vec::new());
+    frame.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
 pub fn query(root: &Path, host: &str) -> Result<Value, String> {
     let base = base_url(host)?;
     let agent = client();
