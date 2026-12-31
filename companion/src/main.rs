@@ -275,6 +275,8 @@ impl App {
             (&Method::Get, "/status") => {
                 let state = self.state.lock().unwrap();
                 let mut status = state.status();
+                status["companion"] = json!("snapmaker-u1");
+                status["companion_version"] = json!(env!("CARGO_PKG_VERSION"));
                 status["widget"] = native_ui::widget(&state);
                 if let Some(diagram) = illustration::Diagram::new(&state) {
                     status["widget"]["art"] = diagram.description();

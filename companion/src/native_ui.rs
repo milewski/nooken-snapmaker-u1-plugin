@@ -3,8 +3,15 @@ use serde_json::{Value, json};
 
 pub fn monitor(state: &State) -> Value {
     let reading = state.monitor();
-    let mut buttons = vec![json!({"label":"Printers","view":"printers","icon":"desktop"})];
     let connection = reading["connection"].as_str().unwrap_or("offline");
+    if connection == "unpaired" {
+        return json!({
+            "buttons":[{"label":"Add printer","view":"printers","icon":"plus","primary":true}],
+            "blocks":[{"type":"text","text":"Find your printer’s IP address in Settings → Wi-Fi on its touchscreen."}],
+        });
+    }
+
+    let mut buttons = vec![json!({"label":"Printers","view":"printers","icon":"desktop"})];
     if state.preferences.selected.is_some() {
         buttons
             .push(json!({"label":"Camera","view":"camera","icon":"video_camera","primary":true}));
@@ -12,7 +19,6 @@ pub fn monitor(state: &State) -> Value {
     }
     if connection != "ready" {
         let message = match connection {
-            "unpaired" => "Choose Printers to pair your Snapmaker U1 by IP address.",
             "connecting" => "Connecting to the printer…",
             _ => "Can’t reach the printer. Check its address and local connection.",
         };
@@ -107,8 +113,8 @@ pub fn printers(state: &State, suggestions: &[Value]) -> Value {
         .map(|host| json!({"label": host, "value": host}))
         .collect();
     let mut blocks = vec![
-        json!({"type":"text","text":"Enter the printer’s local IPv4 address. Use IP:port if Moonraker is on a port other than 7125."}),
-        json!({"type":"form","label":"Printer address","placeholder":"192.168.1.42","submit":"Pair","action":"pair","next":"monitor"}),
+        json!({"type":"text","text":"Find the IP address in Settings → Wi-Fi on your Snapmaker U1. Add :port if Moonraker uses a port other than 7125."}),
+        json!({"type":"form","label":"Printer IP address","placeholder":"192.168.1.42","submit":"Add printer","action":"pair","next":"monitor"}),
     ];
     if !choices.is_empty() {
         blocks.push(json!({"type":"select","label":"Saved printer","selected":state.preferences.selected,
@@ -138,7 +144,7 @@ pub fn printers(state: &State, suggestions: &[Value]) -> Value {
 pub fn widget(state: &State) -> Value {
     let Some(Ok(reading)) = &state.reading else {
         let title = match state.connection() {
-            "unpaired" => "Pair a printer",
+            "unpaired" => "Add printer",
             "connecting" => "Connecting…",
             _ => "Printer offline",
         };

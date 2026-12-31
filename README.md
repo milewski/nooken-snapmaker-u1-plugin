@@ -5,9 +5,9 @@ Follow a Snapmaker U1 print from Nooken's HUD. Click the printer on your island 
 
 ## Install in Nooken
 
-1. In Nooken 0.2.2-beta or later, open **Settings → Integrations → Plugins**. Paste `https://github.com/milewski/nooken-snapmaker-u1-plugin`, review the requested local access and choose **Install**. You can also choose **Install from ZIP** and use **snapmaker-u1.zip** from [the releases page](https://github.com/milewski/nooken-snapmaker-u1-plugin/releases).
-2. Enable **Snapmaker U1** in its Settings page. Find the printer under **Builder → Studio** or choose **Build** in the plugin's Actions card. Place it on dry ground.
-3. With the companion running, hover the placed printer and click or press **E** to open its own window. **Open printer dashboard → Run** in plugin settings opens the same view. The printer stays on the island across sessions and blocks walking like other furniture.
+1. In Nooken 0.2.4-beta or later, open **Settings → Integrations → Plugins**. Paste `https://github.com/milewski/nooken-snapmaker-u1-plugin`, review the requested local access and choose **Install**. You can also choose **Install from ZIP** and use **snapmaker-u1.zip** from [the releases page](https://github.com/milewski/nooken-snapmaker-u1-plugin/releases).
+2. Approve companion setup during installation, then enable **Snapmaker U1** in its Settings page. Find the printer under **Builder → Studio** or choose **Build** in the plugin's Actions card. Place it on dry ground.
+3. Hover the placed printer and click or press **E** to open its own window. **Open printer dashboard → Run** in plugin settings opens the same view. The printer stays on the island across sessions and blocks walking like other furniture.
 
 The **Snapmaker U1** card in **Edit HUD → Widgets** shows the current job, status and progress. While printing, it shows the estimated time left when available. After completion it shows how long the print took. At 360 px or wider, the illustrated card shows the slicer preview on the bed. Four dots match the loaded filaments. The two visible reels represent tools 1 and 2. Only the active visible reel turns while printing, and it stops on pause or when reduced motion is on. Hover to see materials and colors for all four tools.
 
@@ -25,7 +25,9 @@ The companion keeps the current mesh in memory and sends only the model to Nooke
 
 ## Start the companion
 
-The companion communicates with the printer from the Linux or WSL environment where Nooken runs. For x86-64, download **snapmaker-u1-companion-linux-x86_64** from the same release, then start it from the directory where you saved it.
+On Linux or WSL x86-64, Nooken can install the companion when you approve setup and run it while Snapmaker U1 is enabled. The companion connects to the printer from the environment where Nooken is running.
+
+To run the companion yourself on Linux x86-64, download **snapmaker-u1-companion-linux-x86_64** from the same release, then start it from the directory where you saved it.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -37,8 +39,8 @@ Keep it running while you want printer updates. Start it again after restarting 
 
 ## Pair your printer
 
-1. Open the printer inside Nooken and choose **Printers**.
-2. Enter the printer's LAN IPv4 address and choose **Pair**. Add `:PORT` for a custom Moonraker port. The default is `7125`. Compatible devices saved in local OrcaSlicer and Snapmaker Orca profiles appear as address suggestions.
+1. Open the printer inside Nooken and choose **Add printer**. To add another printer, open **Printers**.
+2. On the printer touchscreen, open **Settings → Wi-Fi** and find its LAN IP address. Enter it in **Printer IP address** and choose **Add printer**. Append `:PORT` for a custom Moonraker port. The default is `7125`. Compatible devices saved in local OrcaSlicer and Snapmaker Orca profiles appear as address suggestions.
 3. If you have several paired printers, select one in **Saved printer** and choose **Open**. The HUD and monitor follow the selected printer.
 
 The companion stores printer selection locally. Opening **Camera** starts a LAN camera session and waits for fresh frames. Pausing or leaving the view stops the session after a short idle timeout. If Moonraker rejects access, check its LAN settings on the printer. No account or cloud connection is required. You can also manage saved printers in the [companion page](http://127.0.0.1:37462/dashboard).
@@ -56,6 +58,6 @@ cargo test --locked --manifest-path plugins/snapmaker/guest/Cargo.toml
 python3 scripts/smoke.py companion/target/release/snapmaker-u1-companion
 ```
 
-The ZIP is written to `target/snapmaker-u1.zip`. To try a simulated print, start `python3 demo/moonraker.py` and pair `127.0.0.1:7126` from the local dashboard.
+The ZIP is written to `target/snapmaker-u1.zip`.
 
 The ZIP includes the [original printer geometry](assets/snapmaker/README.md) from Nooken's Blender source. Its 17 parts keep the original normals, pivots, and 73,048 triangles, including the four mounted reels. The plugin exports the Harbour paint, matte cardboard and translucent door as standard glTF materials. The island model has neutral windings. The HUD shows the current filament colors and active reel.

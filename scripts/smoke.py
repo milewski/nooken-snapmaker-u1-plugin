@@ -79,9 +79,18 @@ def main():
         companion = [str(args.companion.resolve()), "--port", "0", "--data-dir", state]
         with serve(companion, "dashboard: ") as dashboard:
             base = dashboard.removesuffix("/dashboard")
-            assert get_json(base, "/status")["state"] == "unpaired"
+            manifest = json.loads((ROOT / "plugin.json").read_bytes())
+            unpaired = get_json(base, "/status")
+            assert unpaired["state"] == "unpaired"
+            assert unpaired["companion"] == manifest["setup"]["companion"]
+            assert unpaired["companion_version"] == manifest["version"]
+            monitor = get_json(base, "/ui/monitor")
+            assert monitor["buttons"] == [
+                {"label": "Add printer", "view": "printers", "icon": "plus", "primary": True},
+            ]
+            form = get_json(base, "/ui/printers")["blocks"][1]
+            assert (form["type"], form["label"], form["action"]) == ("form", "Printer IP address", "pair")
             expect_error(base, "/ui/model", 404)
-            assert get_json(base, "/ui/printers")["blocks"][1]["type"] == "form"
             assert b"Filament and hotends" in response(base, "/dashboard")
             expect_error(base, "/status", 403, headers={"Host": "elsewhere.invalid"})
             body = {"action": "pair", "host": printer}
