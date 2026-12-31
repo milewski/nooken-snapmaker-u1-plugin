@@ -44,10 +44,43 @@ pub(super) fn slot(data: &Value, index: usize) -> Option<&str> {
 /// slicer metadata if the tool mapping identifies one unambiguous material.
 pub(super) fn colors(reading: &Value, index: usize, material: bool) -> Vec<String> {
     let config = &reading["filament"];
-    let mut colors = Vec::new();
     if config["filament_exist"][index] == false {
+        return Vec::new();
+    }
+    let colors = physical_colors(reading, index, material);
+    if !colors.is_empty()
+        || material
+        || reading["head"]["extruder"] != TOOLS[index]
+        || !matches!(reading["state"].as_str(), Some("printing" | "paused"))
+    {
         return colors;
     }
+    let captured = &reading["model"]["colours"];
+    if let Some(mapping) = config["extruder_map_table"].as_array() {
+        let mut matches = mapping
+            .iter()
+            .enumerate()
+            .filter(|(_, tool)| tool.as_u64() == Some(index as u64))
+            .filter_map(|(i, _)| slot(captured, i).and_then(rgb));
+        let first = matches.next();
+        return first
+            .filter(|_| matches.next().is_none())
+            .into_iter()
+            .collect();
+    }
+    if config.as_object().is_none_or(|c| c.is_empty()) {
+        return slot(captured, index).and_then(rgb).into_iter().collect();
+    }
+    Vec::new()
+}
+
+pub(super) fn physical_colors(reading: &Value, index: usize, material: bool) -> Vec<String> {
+    let config = &reading["filament"];
+    if config["filament_exist"][index] == false {
+        return Vec::new();
+    }
+    let primary = config["filament_color_rgba"][index].as_str().and_then(rgb);
+    let mut colors = Vec::new();
     if let Some(bands) = config["filament_color_multi"][index]["colors"].as_array() {
         for band in bands.iter().take(4) {
             if let Some(color) = band.as_str().and_then(rgb)
@@ -59,34 +92,16 @@ pub(super) fn colors(reading: &Value, index: usize, material: bool) -> Vec<Strin
             }
         }
     }
-    if colors.is_empty()
-        && let Some(color) = config["filament_color_rgba"][index].as_str().and_then(rgb)
-        && (material || !color.eq_ignore_ascii_case("#ffffff"))
+    // Snapmaker updates the primary value when a color is edited. On firmware
+    // where the bands can lag, keep them only if their first color still agrees.
+    if let Some(primary) = primary
+        && !colors
+            .first()
+            .is_some_and(|band| band.eq_ignore_ascii_case(&primary))
     {
-        colors.push(color);
-    }
-    if colors.is_empty()
-        && !material
-        && matches!(reading["state"].as_str(), Some("printing" | "paused"))
-        && reading["head"]["extruder"] == TOOLS[index]
-    {
-        let file_index = if let Some(mapping) = config["extruder_map_table"].as_array() {
-            let mut matches = mapping
-                .iter()
-                .enumerate()
-                .filter(|(_, tool)| tool.as_u64() == Some(index as u64));
-            let first = matches.next().map(|(i, _)| i);
-            first.filter(|_| matches.next().is_none())
-        } else if config.as_object().is_none_or(|c| c.is_empty()) {
-            Some(index)
-        } else {
-            None
-        };
-        if let Some(color) = file_index
-            .and_then(|i| slot(&reading["model"]["colours"], i))
-            .and_then(rgb)
-        {
-            colors.push(color);
+        colors.clear();
+        if material || !primary.eq_ignore_ascii_case("#ffffff") {
+            colors.push(primary);
         }
     }
     colors
@@ -454,5 +469,12 @@ mod tests {
         assert!(colors(&data, 1, false).is_empty());
         data["filament"]["filament_exist"][1] = json!(false);
         assert!(colors(&data, 1, true).is_empty());
+    }
+
+    #[test]
+    fn current_physical_color_wins_over_stale_multicolor_info() {
+        let mut data = reading();
+        data["filament"]["filament_color_rgba"][1] = json!("FFFFFFFF");
+        assert_eq!(colors(&data, 1, true), ["#FFFFFF"]);
     }
 }

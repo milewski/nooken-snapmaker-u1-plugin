@@ -78,6 +78,9 @@ def job_status(elapsed: float, duration: float) -> dict:
             "position": [151 + 55 * math.sin(phase), 119 + 40 * math.cos(phase), 209 * progress, 0],
             "extruder": tools[active],
         },
+        "motion_report": {
+            "live_position": [149 + 54 * math.sin(phase), 116 + 40 * math.cos(phase), 209 * progress, elapsed * 4],
+        },
         "gcode_move": {"speed_factor": 1.0},
         "print_task_config": {
             "filament_exist": [True] * 4,

@@ -4,6 +4,10 @@ use super::gcode::Line;
 
 type Point = [f32; 3];
 const AIR: u8 = 255;
+const MAX_GRID_CELLS: usize = 8_000_000;
+const MAX_TRIANGLES: usize = 75_000;
+const MAX_VERTICES: usize = 40_000;
+const MIN_PITCH: f32 = 0.04;
 
 #[derive(Default)]
 pub(super) struct Mesh {
@@ -11,6 +15,7 @@ pub(super) struct Mesh {
     pub normals: Vec<Point>,
     pub tools: Vec<u8>,
     pub triangles: Vec<[u32; 3]>,
+    pub print_bounds: [Point; 2],
 }
 
 pub(super) fn build(lines: &[Line]) -> Option<Mesh> {
@@ -33,28 +38,56 @@ pub(super) fn build(lines: &[Line]) -> Option<Mesh> {
     let mut pitch = ((x * y + y * z + z * x) / 17500.)
         .sqrt()
         .max(longest / 360.)
-        .max(0.04);
-    // Curved shells, open interiors and multiple parts need more faces than a box.
-    // Retry at a coarser resolution instead of truncating the object.
+        .max(MIN_PITCH);
     let mut work = 150_000_000usize;
+    let mut grid_work = MAX_GRID_CELLS * 2;
+    let mut best = None;
     for _ in 0..7 {
         let dims = span.map(|size| (size / pitch).ceil() as usize + 4);
+        let cells = dims.iter().product();
+        if cells > MAX_GRID_CELLS || cells > grid_work {
+            if best.is_some() {
+                break;
+            }
+            pitch *= 1.32;
+            continue;
+        }
+        grid_work -= cells;
         let mut grid = Grid {
             dims,
             pitch,
-            cells: vec![0; dims.iter().product()],
+            cells: vec![0; cells],
             origin: std::array::from_fn(|i| (min[i] + max[i] - (dims[i] - 1) as f32 * pitch) / 2.),
         };
-        for line in lines {
-            grid.deposit(line, &mut work)?;
+        if !lines
+            .iter()
+            .all(|line| grid.deposit(line, &mut work).is_some())
+        {
+            break;
         }
         grid.outside();
         if let Some(mesh) = grid.surface() {
-            return Some(mesh);
+            // The original pitch estimates a solid box. Refine sparse models
+            // against their measured exterior cost instead of undersampling them.
+            let density = (mesh.triangles.len() as f32 / MAX_TRIANGLES as f32)
+                .max(mesh.positions.len() as f32 / MAX_VERTICES as f32);
+            best = Some(mesh);
+            if density >= 0.83 || pitch <= MIN_PITCH {
+                break;
+            }
+            pitch = (pitch * (density / 0.9).sqrt().clamp(0.74, 0.94)).max(MIN_PITCH);
+        } else if best.is_some() {
+            break;
+        } else {
+            // Open interiors or complex patterns may cost more than a box.
+            pitch *= 1.32;
         }
-        pitch *= 1.32;
     }
-    None
+    if let Some(mesh) = &mut best {
+        mesh.print_bounds = [min, max];
+        mesh.finish();
+    }
+    best
 }
 
 struct Grid {
@@ -90,9 +123,10 @@ impl Grid {
             };
             let xs = range(x, dx, w);
             let ys = range(y, dy, h);
-            *work = work.checked_sub(
-                (xs.end() + 1 - xs.start()) * (ys.end() + 1 - ys.start()) * (top + 1 - bottom),
-            )?;
+            let span = |range: &std::ops::RangeInclusive<usize>| {
+                (range.end() + 1).saturating_sub(*range.start())
+            };
+            *work = work.checked_sub(span(&xs) * span(&ys) * (top + 1).saturating_sub(bottom))?;
             for j in ys {
                 for i in xs.clone() {
                     let (u, v) = (i as f32 - x, j as f32 - y);
@@ -142,7 +176,9 @@ impl Grid {
                     if !cube.contains(&AIR) || cube.iter().all(|&c| c == AIR) {
                         continue;
                     }
-                    if mesh.positions.len() >= 40000 || mesh.triangles.len() >= 74994 {
+                    if mesh.positions.len() >= MAX_VERTICES
+                        || mesh.triangles.len() >= MAX_TRIANGLES - 6
+                    {
                         return None;
                     }
                     // Average the midpoints of edges that cross the surface.
@@ -195,7 +231,6 @@ impl Grid {
         if mesh.triangles.is_empty() {
             return None;
         }
-        mesh.finish();
         Some(mesh)
     }
 }

@@ -1,9 +1,9 @@
 {
   "id": "milewski.nooken-snapmaker-u1-plugin",
   "name": "Snapmaker U1",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "api": 1,
-  "min_game_version": "0.2.4-beta",
+  "min_game_version": "0.2.5-beta",
   "description": "Follow your Snapmaker U1 print in the HUD, inspect the sliced model in 3D and check the camera, temperatures and spools.",
   "category": "tools",
   "permissions": [
@@ -23,7 +23,7 @@
     }
   },
   "wasm": "snapmaker.wasm",
-  "package_url": "https://github.com/milewski/nooken-snapmaker-u1-plugin/releases/download/v1.2.1/snapmaker-u1.zip",
+  "package_url": "https://github.com/milewski/nooken-snapmaker-u1-plugin/releases/download/v1.2.2/snapmaker-u1.zip",
   "setup": {
     "companion": "snapmaker-u1",
     "publisher": {
@@ -67,6 +67,11 @@
       "build": {
         "section": "Studio",
         "command": "open-dashboard"
+      },
+      "live": {
+        "parts": ["Carriage", "Rails", "Bed", "Dock0", "Dock1", "Dock2", "Dock3",
+                  "Spool0", "Spool1", "Spool2", "Spool3", "Filament0", "Filament1", "Filament2", "Filament3"],
+        "preview": {"parent": "Bed", "path": "/ui/model"}
       }
     }
   ],
