@@ -21,7 +21,17 @@ struct Job {
     file: String,
     id: String,
     generation: u64,
-    colors: [[u8; 3]; 4],
+    colors: [[u8; 3]; gcode::LOGICAL_TOOLS],
+}
+
+pub(super) struct Preview {
+    pub key: String,
+    pub bounds: Option<[[f32; 3]; 2]>,
+}
+
+struct Rendered {
+    bytes: Vec<u8>,
+    bounds: [[f32; 3]; 2],
 }
 
 impl Job {
@@ -36,10 +46,23 @@ impl Job {
             let slot = reading["filament"]["extruder_map_table"][tool]
                 .as_u64()
                 .filter(|&n| n < 4)
-                .map_or(tool, |n| n as usize);
-            let hex = illustration::slot(&reading["model"]["colours"], tool)
-                .and_then(illustration::rgb)
-                .or_else(|| illustration::colors(reading, slot, true).into_iter().next())
+                .map(|n| n as usize)
+                .or_else(|| (tool < 4).then_some(tool));
+            let reported = slot.and_then(|slot| {
+                let filament = &reading["filament"];
+                let has_material = filament["filament_exist"][slot] == true
+                    && filament["filament_type"][slot]
+                        .as_str()
+                        .is_some_and(|name| !name.is_empty() && !name.eq_ignore_ascii_case("NONE"));
+                illustration::physical_colors(reading, slot, has_material)
+                    .into_iter()
+                    .next()
+            });
+            let hex = reported
+                .or_else(|| {
+                    illustration::slot(&reading["model"]["colours"], tool)
+                        .and_then(illustration::rgb)
+                })
                 .unwrap_or_else(|| "#9585D9".into());
             std::array::from_fn(|i| u8::from_str_radix(&hex[1 + i * 2..3 + i * 2], 16).unwrap())
         });
@@ -52,18 +75,32 @@ impl Job {
         })
     }
 
-    fn render(&self) -> Option<Vec<u8>> {
+    fn key(&self) -> String {
+        let mut hash = blake3::Hasher::new();
+        for field in [&self.host, &self.file, &self.id] {
+            hash.update(&(field.len() as u64).to_le_bytes());
+            hash.update(field.as_bytes());
+        }
+        hash.update(&self.generation.to_le_bytes());
+        hash.update(self.colors.as_flattened());
+        hash.finalize().to_hex().to_string()
+    }
+
+    fn render(&self) -> Option<Rendered> {
         let raw = printer::gcode(&self.host, &self.file)?;
         let path = gcode::parse(&raw)?;
         drop(raw);
         let mesh = surface::build(&path)?;
-        encode(&mesh, &self.colors)
+        Some(Rendered {
+            bytes: encode(&mesh, &self.colors)?,
+            bounds: mesh.print_bounds,
+        })
     }
 }
 
 enum Entry {
     Pending,
-    Ready(Job, Vec<u8>),
+    Ready(Job, Rendered),
     Failed(Job, Instant),
 }
 
@@ -71,6 +108,20 @@ enum Entry {
 pub(super) struct Cache(Arc<Mutex<Option<Entry>>>);
 
 impl Cache {
+    pub(super) fn preview(&self, state: &State) -> Option<Preview> {
+        let job = Job::current(state)?;
+        let cache = self.0.lock().unwrap();
+        let bounds = match cache.as_ref() {
+            Some(Entry::Ready(key, model)) if key == &job => Some(model.bounds),
+            Some(Entry::Failed(key, _)) if key == &job => return None,
+            _ => None,
+        };
+        Some(Preview {
+            key: job.key(),
+            bounds,
+        })
+    }
+
     pub fn response(&self, state: &State) -> (u16, &'static str, Vec<u8>) {
         const TYPE: &str = "model/gltf-binary";
         let Some(job) = Job::current(state) else {
@@ -79,7 +130,9 @@ impl Cache {
         let mut cache = self.0.lock().unwrap();
         match cache.as_ref() {
             Some(Entry::Pending) => return (202, TYPE, vec![]),
-            Some(Entry::Ready(key, bytes)) if key == &job => return (200, TYPE, bytes.clone()),
+            Some(Entry::Ready(key, model)) if key == &job => {
+                return (200, TYPE, model.bytes.clone());
+            }
             Some(Entry::Failed(key, at))
                 if key == &job && at.elapsed() < Duration::from_secs(30) =>
             {
@@ -91,7 +144,7 @@ impl Cache {
         let shared = self.0.clone();
         std::thread::spawn(move || {
             let result = match job.render() {
-                Some(bytes) => Entry::Ready(job, bytes),
+                Some(model) => Entry::Ready(job, model),
                 None => Entry::Failed(job, Instant::now()),
             };
             *shared.lock().unwrap() = Some(result);
@@ -102,7 +155,7 @@ impl Cache {
 
 // One embedded buffer. Split the index stream to stay below 90,000 elements
 // per accessor, remapping the vertices shared between neighbouring chunks.
-fn encode(mesh: &surface::Mesh, palette: &[[u8; 3]; 4]) -> Option<Vec<u8>> {
+fn encode(mesh: &surface::Mesh, palette: &[[u8; 3]; gcode::LOGICAL_TOOLS]) -> Option<Vec<u8>> {
     let mut data = Vec::new();
     let mut views = Vec::new();
     let mut accessors = Vec::new();
@@ -137,7 +190,7 @@ fn encode(mesh: &surface::Mesh, palette: &[[u8; 3]; 4]) -> Option<Vec<u8>> {
                 let point = match attribute {
                     0 => mesh.positions[i],
                     1 => mesh.normals[i],
-                    _ => palette[mesh.tools[i] as usize].map(|n| (n as f32 / 255.).powf(2.2)),
+                    _ => palette[mesh.tools[i] as usize].map(srgb_to_linear),
                 };
                 for (j, v) in point.into_iter().enumerate() {
                     min[j] = min[j].min(v);
@@ -172,4 +225,13 @@ fn encode(mesh: &surface::Mesh, palette: &[[u8; 3]; 4]) -> Option<Vec<u8>> {
     bytes.extend(b"BIN\0");
     bytes.extend(data);
     Some(bytes)
+}
+
+fn srgb_to_linear(channel: u8) -> f32 {
+    let value = f32::from(channel) / 255.;
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
 }

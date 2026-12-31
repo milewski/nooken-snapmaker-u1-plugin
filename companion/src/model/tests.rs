@@ -15,13 +15,22 @@ fn cached_mesh_belongs_to_one_job_printer_and_palette() {
     assert_eq!(job.colors[0], [16, 32, 48]);
     assert_eq!(job.colors[1], [255, 128, 64]);
     let cache = Cache::default();
-    *cache.0.lock().unwrap() = Some(Entry::Ready(job.clone(), vec![1, 2, 3]));
+    let bounds = [[10., 15., 0.], [38., 63., 10.]];
+    *cache.0.lock().unwrap() = Some(Entry::Ready(
+        job.clone(),
+        Rendered {
+            bytes: vec![1, 2, 3],
+            bounds,
+        },
+    ));
     reading["progress"] = json!(0.8);
     state.reading = Some(Ok(reading.clone()));
     assert_eq!(
         cache.response(&state),
         (200, "model/gltf-binary", vec![1, 2, 3])
     );
+    assert_eq!(cache.preview(&state).unwrap().bounds, Some(bounds));
+    assert_eq!(cache.preview(&state).unwrap().key, job.key());
     for change in [
         json!({"job":"13"}),
         json!({"source":"folder/two.gcode"}),
@@ -39,6 +48,7 @@ fn cached_mesh_belongs_to_one_job_printer_and_palette() {
     assert!(Job::current(&state).unwrap() != job);
     state.preferences.selected = None;
     assert_eq!(cache.response(&state).0, 404);
+    assert!(cache.preview(&state).is_none());
 }
 
 #[test]
@@ -129,4 +139,41 @@ fn surface_preserves_a_through_hole_and_both_materials() {
             .iter()
             .all(|n| (n.iter().map(|v| v * v).sum::<f32>() - 1.).abs() < 0.001)
     );
+}
+
+#[test]
+fn snapmaker_logical_tools_above_four_keep_their_color_index() {
+    let path = parse(b"M83\nG1 X0 Y0 Z0.2\nT17\nG1 X10 E1\nT31\nG1 Y10 E1\n").unwrap();
+    assert_eq!(
+        path.iter().map(|line| line.tool).collect::<Vec<_>>(),
+        [17, 31]
+    );
+}
+
+#[test]
+fn model_uses_available_triangle_budget_to_resolve_a_sleeve() {
+    let mut path = Vec::new();
+    for layer in 1..=60 {
+        let point = |step: usize| {
+            let angle = step as f32 * std::f32::consts::TAU / 120.;
+            [30. * angle.cos(), 30. * angle.sin()]
+        };
+        for step in 0..120 {
+            path.push(Line {
+                a: point(step),
+                b: point(step + 1),
+                z: layer as f32 * 0.2,
+                width: 0.46,
+                height: 0.2,
+                tool: 0,
+            });
+        }
+    }
+    let mesh = surface::build(&path).unwrap();
+    assert!(
+        (48_000..=75_000).contains(&mesh.triangles.len()),
+        "sleeve triangles: {}",
+        mesh.triangles.len()
+    );
+    assert!(mesh.positions.iter().all(|[x, _, z]| x.hypot(*z) > 28.));
 }

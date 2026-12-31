@@ -3,6 +3,7 @@ mod illustration;
 mod model;
 mod native_ui;
 mod printer;
+mod world_model;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -10,7 +11,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 const MANIFEST: &str = include_str!("../../plugin.json");
@@ -39,6 +40,7 @@ struct State {
     preferences: Preferences,
     reading: Option<Result<Value, String>>,
     generation: u64,
+    reels: world_model::Reels,
 }
 
 struct App {
@@ -52,6 +54,32 @@ struct App {
 }
 
 impl State {
+    fn printing(&self) -> bool {
+        self.reading
+            .as_ref()
+            .and_then(|reading| reading.as_ref().ok())
+            .is_some_and(|reading| reading["state"] == "printing")
+    }
+
+    fn observe_motion(&mut self, result: Result<Value, String>) {
+        let Some(Ok(reading)) = &mut self.reading else {
+            return;
+        };
+        if let Ok(sample) = result {
+            reading["motion"] = sample["motion"].clone();
+            for key in ["state", "layer", "layers", "head", "progress"] {
+                if !sample[key].is_null() {
+                    reading[key] = sample[key].clone();
+                }
+            }
+            self.reels.observe(Some(reading));
+        } else {
+            // A missed sample is not extrusion. The full status request still
+            // controls the connection state and clears a lost printer reading.
+            self.reels.observe(None);
+        }
+    }
+
     fn connection(&self) -> &'static str {
         match (&self.preferences.selected, &self.reading) {
             (None, _) => "unpaired",
@@ -100,6 +128,8 @@ impl State {
         if let Some(fields) = reading.as_mut().and_then(Value::as_object_mut) {
             fields.remove("source");
             fields.remove("job");
+            fields.remove("job_duration");
+            fields.remove("job_state");
         }
         if let Some(model) = reading
             .as_mut()
@@ -207,6 +237,7 @@ impl App {
         if state.preferences.selected != preferences.selected {
             state.generation += 1;
             state.reading = None;
+            state.reels = world_model::Reels::default();
         }
         state.preferences = preferences;
         Ok(())
@@ -219,19 +250,57 @@ impl App {
     }
 
     fn poll(&self) {
+        const FULL_INTERVAL: Duration = Duration::from_secs(2);
+        const MOTION_INTERVAL: Duration = Duration::from_millis(250);
+        let mut last_full: Option<(u64, Instant)> = None;
         loop {
-            let (selected, generation) = {
+            let (selected, generation, printing, full, previous) = {
                 let state = self.state.lock().unwrap();
-                (state.preferences.selected.clone(), state.generation)
+                let full = last_full.is_none_or(|(seen, at)| {
+                    seen != state.generation || at.elapsed() >= FULL_INTERVAL
+                });
+                let previous = if full {
+                    state
+                        .reading
+                        .as_ref()
+                        .and_then(|reading| reading.as_ref().ok())
+                        .cloned()
+                } else {
+                    None
+                };
+                (
+                    state.preferences.selected.clone(),
+                    state.generation,
+                    state.printing(),
+                    full,
+                    previous,
+                )
             };
-            if let Some(host) = selected {
-                let result = printer::query(&self.root, &host);
+            let Some(host) = selected else {
+                std::thread::sleep(FULL_INTERVAL);
+                continue;
+            };
+            if full {
+                last_full = Some((generation, Instant::now()));
+                let result = printer::query(&self.root, &host, previous.as_ref());
                 let mut state = self.state.lock().unwrap();
                 if state.generation == generation {
+                    state.reels.observe(result.as_ref().ok());
                     state.reading = Some(result);
                 }
+            } else if printing {
+                let motion = printer::motion(&host);
+                let mut state = self.state.lock().unwrap();
+                if state.generation == generation {
+                    state.observe_motion(motion);
+                }
             }
-            std::thread::sleep(Duration::from_secs(2));
+            let printing = self.state.lock().unwrap().printing();
+            std::thread::sleep(if printing {
+                MOTION_INTERVAL
+            } else {
+                FULL_INTERVAL
+            });
         }
     }
 
@@ -253,10 +322,12 @@ impl App {
                 403,
                 "text/plain; charset=utf-8",
                 b"Open the companion at its loopback address.".to_vec(),
+                None,
             );
             return;
         }
         let path = request.url().split('?').next().unwrap_or("");
+        let mut preview_key = None;
         let (code, content_type, content) = match (method, path) {
             (&Method::Get, "/dashboard" | "/") => (
                 200,
@@ -281,6 +352,9 @@ impl App {
                 if let Some(diagram) = illustration::Diagram::new(&state) {
                     status["widget"]["art"] = diagram.description();
                     status["widget"]["notes"] = diagram.notes();
+                }
+                if let Some(models) = world_model::snapshot(&state, &self.model) {
+                    status["models"] = models;
                 }
                 json_response(200, status)
             }
@@ -307,7 +381,14 @@ impl App {
                     _ => (412, "image/png", Vec::new()),
                 }
             }
-            (&Method::Get, "/ui/model") => self.model.response(&self.state.lock().unwrap()),
+            (&Method::Get, "/ui/model") => {
+                let state = self.state.lock().unwrap();
+                let response = self.model.response(&state);
+                if response.0 == 200 {
+                    preview_key = self.model.preview(&state).map(|preview| preview.key);
+                }
+                response
+            }
             (&Method::Get, "/thumbnail") => {
                 let image = {
                     let state = self.state.lock().unwrap();
@@ -374,7 +455,7 @@ impl App {
             }
             _ => (404, "text/plain; charset=utf-8", b"Not found.".to_vec()),
         };
-        respond(request, code, content_type, content);
+        respond(request, code, content_type, content, preview_key.as_deref());
     }
 }
 
@@ -392,7 +473,13 @@ fn json_response(code: u16, value: Value) -> (u16, &'static str, Vec<u8>) {
     (code, "application/json", value.to_string().into_bytes())
 }
 
-fn respond(request: Request, code: u16, content_type: &str, content: Vec<u8>) {
+fn respond(
+    request: Request,
+    code: u16,
+    content_type: &str,
+    content: Vec<u8>,
+    preview_key: Option<&str>,
+) {
     // These responses already have an exact length. Avoid chunked image
     // transfers, which require many separate polls on lower frame rate HUDs.
     let mut response = Response::from_data(content)
@@ -408,6 +495,9 @@ fn respond(request: Request, code: u16, content_type: &str, content: Vec<u8>) {
         ),
     ] {
         response.add_header(Header::from_bytes(name, value).unwrap());
+    }
+    if let Some(key) = preview_key {
+        response.add_header(Header::from_bytes("X-Nooken-Preview-Key", key).unwrap());
     }
     let _ = request.respond(response);
 }

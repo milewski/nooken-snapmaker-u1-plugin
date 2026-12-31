@@ -2,6 +2,7 @@
 use std::f32::consts::TAU;
 
 const MAX_LINES: usize = 1_500_000;
+pub(super) const LOGICAL_TOOLS: usize = 32;
 
 #[derive(Clone, Copy)]
 pub(super) struct Line {
@@ -79,7 +80,13 @@ pub(super) fn parse(bytes: &[u8]) -> Option<Vec<Line>> {
             "M83" => relative_e = true,
             "EXCLUDE_OBJECT_START" => inside = true,
             "EXCLUDE_OBJECT_END" => inside = false,
-            "T0" | "T1" | "T2" | "T3" => line.tool = cmd.as_bytes()[1] - b'0',
+            cmd if cmd.starts_with('T') => {
+                if let Ok(tool) = cmd[1..].parse::<u8>()
+                    && usize::from(tool) < LOGICAL_TOOLS
+                {
+                    line.tool = tool;
+                }
+            }
             "G0" | "G1" | "G2" | "G3" | "G92" => {
                 let start = pos;
                 let ready = known == [true; 2];

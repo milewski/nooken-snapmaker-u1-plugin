@@ -37,6 +37,9 @@ MATERIALS = [
      "pbrMetallicRoughness": {"baseColorFactor": [.51, .85, .96, .105],
                               "roughnessFactor": .16, "metallicFactor": 0}},
     enamel("Cardboard reels", .91),
+    {"name": "Filament winding", "pbrMetallicRoughness": {
+        "baseColorFactor": [.36, .36, .36, 1], "metallicFactor": 0, "roughnessFactor": .56,
+    }},
 ]
 
 
@@ -44,9 +47,6 @@ def harbour(colors, uv):
     srgb = np.array([list(bytes.fromhex(hex_color)) for hex_color in HARBOUR]) / 255
     dyes = np.where(srgb <= .04045, srgb / 12.92, ((srgb + .055) / 1.055) ** 2.4)
     ink = dyes[uv[:, 0].astype(int).clip(0, len(dyes) - 1)]
-    # The winding uses U for the position across the filament. Match Glaze's
-    # neutral finish when no live band colors are bound to the world model.
-    ink[uv[:, 1].astype(int) == 20] = .36
     colors[:, :3] = np.rint(colors[:, :3] * ink)
     return colors
 
@@ -137,27 +137,41 @@ class Model:
         if obj.parent or not np.allclose(np.array(obj.matrix_world)[:3, :3], np.eye(3)):
             raise ValueError(f"Apply scale and rotation and keep {obj.name} unparented")
         position, normal, uv, color, indices = geometry(obj.data)
+        origin = y_up(np.array([obj.location], dtype=np.float32))[0]
+        if obj.name.startswith("Spool"):
+            faces = indices.reshape(-1, 3)
+            winding = uv[faces, 1].astype(int) == 20
+            if np.any(winding.any(axis=1) != winding.all(axis=1)):
+                raise ValueError(f"A face crosses the winding material boundary on {obj.name}")
+            mask = winding.all(axis=1)
+            if not mask.any() or mask.all():
+                raise ValueError(f"Expected both winding and flange on {obj.name}")
+            self.mesh(obj.name, origin, position, normal, uv, color, faces[~mask].ravel(), 2)
+            self.mesh("Filament" + obj.name.removeprefix("Spool"), origin, position, normal, uv, color,
+                      faces[mask].ravel(), 3)
+        else:
+            self.mesh(obj.name, origin, position, normal, uv, color, indices, int(obj.name == "Glass"))
+
+    def mesh(self, name, origin, position, normal, uv, color, indices, material):
+        used, remap = np.unique(indices, return_inverse=True)
+        index_type = np.uint16 if len(used) < 65536 else np.uint32
         primitive = {
             "attributes": {
-                "POSITION": self.add(position, bounds=True),
-                "NORMAL": self.add(normal),
-                "TEXCOORD_0": self.add(uv),
+                "POSITION": self.add(position[used], bounds=True),
+                "NORMAL": self.add(normal[used]),
+                "TEXCOORD_0": self.add(uv[used]),
             },
-            "indices": self.add(indices),
-            "material": 0,
+            "indices": self.add(remap.astype(index_type)),
+            "material": material,
         }
-        if obj.name == "Glass":
-            primitive["material"] = 1
-        else:
-            primitive["attributes"]["COLOR_0"] = self.add(harbour(color, uv))
-            if obj.name.startswith("Spool"):
-                primitive["material"] = 2
-        node = {"mesh": len(self.meshes), "name": obj.name}
-        origin = y_up(np.array([obj.location], dtype=np.float32))[0]
+        if material != 1:
+            paint = color[used] if material == 3 else harbour(color[used], uv[used])
+            primitive["attributes"]["COLOR_0"] = self.add(paint)
+        node = {"mesh": len(self.meshes), "name": name}
         if origin.any():
             node["translation"] = origin.tolist()
         self.nodes.append(node)
-        self.meshes.append({"name": obj.name + "Mesh",
+        self.meshes.append({"name": name + "Mesh",
                             "primitives": [primitive]})
 
     def encode(self):
@@ -190,7 +204,7 @@ def export(check):
             raise ValueError("Re-export printer.blend to update the installable model")
     else:
         OUTPUT.write_bytes(packed)
-    print(OUTPUT.name, len(parts), "parts", len(packed), "bytes")
+    print(OUTPUT.name, len(parts), "source parts", len(model.nodes), "GLB parts", len(packed), "bytes")
 
 
 if __name__ == "__main__":

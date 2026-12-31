@@ -102,6 +102,15 @@ def main():
             status = wait_ready(base)
             assert status["printer_state"] == "printing"
             assert status["bed"] == 58 and status["tool"] == 0 and status["layers"] == 811
+            world = status["models"]["snapmaker-u1-model"]
+            assert world["active"] is True
+            assert world["parts"]["Filament0"]["color"] == "#FFF2BF"
+            assert world["parts"]["Filament1"]["color"] == "#27B4E2"
+            assert world["parts"]["Filament2"]["color"] == "#2B9686"
+            assert world["parts"]["Filament3"]["color"] == "#EE5A64"
+            assert world["parts"]["Carriage"]["offset"] != [0, 0, 0]
+            assert len(world["preview"]["key"]) == 64
+            assert printer not in json.dumps(world) and "Toadstool" not in json.dumps(world)
             assert "Toadstool cottage" in status["widget"]["title"]
             assert status["widget"]["progress"] >= 0
             art = status["widget"]["art"]
@@ -112,7 +121,7 @@ def main():
             assert int.from_bytes(sheet[16:20], "big") == 168 * art["columns"]
             assert int.from_bytes(sheet[20:24], "big") == 202 * art["rows"]
             assert sheet == response(base, "/ui/illustration")
-            assert len(json.dumps(status).encode()) < 2048
+            assert len(json.dumps(status).encode()) < 16 * 1024
             job = get_json(base, "/readings")["reading"]
             assert len(job["tools"]) == 4
             assert job["filament"]["filament_type"] == ["PLA", "PETG", "PLA+", "PLA"]
@@ -122,6 +131,11 @@ def main():
             assert response(base, "/thumbnail").startswith(b"\x89PNG")
             assert get_json("http://" + printer, "/demo/files")["result"]["reads"] == 0
             glb = wait_for_image(base, "/ui/model")
+            with urlopen(base + "/ui/model", timeout=6) as reply:
+                assert reply.headers["X-Nooken-Preview-Key"] == world["preview"]["key"]
+            fitted = get_json(base, "/status")["models"]["snapmaker-u1-model"]["preview"]
+            assert fitted["key"] == world["preview"]["key"]
+            assert fitted["size"] != world["preview"]["size"]
             assert len(glb) <= 8 * 1024**2
             magic, version, size, length, kind = struct.unpack_from("<4sIII4s", glb)
             assert (magic, version, size, kind) == (b"glTF", 2, len(glb), b"JSON")

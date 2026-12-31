@@ -260,7 +260,51 @@ pub fn monitor_frame(jpeg: &[u8]) -> Option<Vec<u8>> {
     Some(png.into_inner())
 }
 
-pub fn query(root: &Path, host: &str) -> Result<Value, String> {
+pub fn motion(host: &str) -> Result<Value, String> {
+    let url = base_url(host)?
+        .join(concat!(
+            "printer/objects/query?print_stats=state,info&toolhead=position,extruder",
+            "&motion_report=live_position&virtual_sdcard=progress",
+        ))
+        .map_err(|error| error.to_string())?;
+    let data = get(&client_with_timeout(Duration::from_millis(750)), &url)?;
+    let status = &data["status"];
+    if !status["toolhead"].is_object() {
+        return Err("The printer did not report a toolhead position.".into());
+    }
+    let print = &status["print_stats"];
+    let progress = status["virtual_sdcard"]["progress"]
+        .as_f64()
+        .map(|n| n.clamp(0., 1.));
+    Ok(
+        json!({"state": print["state"], "layer": print["info"]["current_layer"],
+        "layers": print["info"]["total_layer"], "progress": progress,
+        "head": status["toolhead"], "motion": status["motion_report"]}),
+    )
+}
+
+fn job_id(data: &Value, state: &Value, file: &str, previous: Option<&Value>) -> String {
+    let working = |value: &Value| matches!(value.as_str(), Some("printing" | "paused"));
+    let total = state["total_duration"].as_f64().unwrap_or_default();
+    if let Some(previous) = previous
+        && previous["source"] == file
+        && previous["job_duration"]
+            .as_f64()
+            .is_some_and(|duration| total + 1. >= duration)
+        && (!working(&state["state"]) || working(&previous["job_state"]))
+        && let Some(job) = previous["job"].as_str()
+    {
+        return job.to_owned();
+    }
+    let start = if working(&state["state"]) {
+        ((data["eventtime"].as_f64().unwrap_or_default() - total) / 60.).round()
+    } else {
+        total.round()
+    };
+    start.to_string()
+}
+
+pub fn query(root: &Path, host: &str, previous: Option<&Value>) -> Result<Value, String> {
     let base = base_url(host)?;
     let agent = client();
     let url = base
@@ -268,7 +312,7 @@ pub fn query(root: &Path, host: &str) -> Result<Value, String> {
             "printer/objects/query?webhooks=state&print_stats&virtual_sdcard=progress",
             "&heater_bed=temperature,target&extruder=temperature,target&extruder1=temperature,target",
             "&extruder2=temperature,target&extruder3=temperature,target&toolhead=position,extruder",
-            "&gcode_move=speed_factor",
+            "&gcode_move=speed_factor&motion_report=live_position",
             "&print_task_config=filament_exist,filament_type,filament_color_rgba,filament_color_multi,extruder_map_table",
         ))
         .map_err(|e| e.to_string())?;
@@ -283,25 +327,12 @@ pub fn query(root: &Path, host: &str) -> Result<Value, String> {
     let file = p["filename"].as_str().unwrap_or("");
     let seconds = p["print_duration"].as_f64();
 
-    let job = if matches!(p["state"].as_str(), Some("printing" | "paused")) {
-        ((data["eventtime"].as_f64().unwrap_or_default()
-            - p["total_duration"].as_f64().unwrap_or_default())
-            / 60.)
-            .round()
-    } else {
-        p["total_duration"].as_f64().unwrap_or_default().round()
-    };
+    let job = job_id(&data, p, file, previous);
 
     let meta = if file.is_empty() {
         None
     } else {
-        metadata(
-            &agent,
-            &base,
-            &root.join("Preview/Prints"),
-            file,
-            &job.to_string(),
-        )
+        metadata(&agent, &base, &root.join("Preview/Prints"), file, &job)
     };
 
     let state = if s["webhooks"]["state"] != "ready" {
@@ -314,8 +345,9 @@ pub fn query(root: &Path, host: &str) -> Result<Value, String> {
 
     Ok(
         json!({"host":host,"state":state, "progress":s["virtual_sdcard"]["progress"].as_f64().map(|n| n.clamp(0.,1.)),
-        "source":file,"job":job.to_string(),"file":file.split('/').next_back().unwrap_or(""),"seconds":seconds,"layer":p["info"]["current_layer"],"layers":p["info"]["total_layer"],
-        "bed":s["heater_bed"],"tools":hotends,"head":s["toolhead"],"speed":s["gcode_move"]["speed_factor"],"model":meta,
+        "source":file,"job":job,"job_state":p["state"],"job_duration":p["total_duration"],
+        "file":file.split('/').next_back().unwrap_or(""),"seconds":seconds,"layer":p["info"]["current_layer"],"layers":p["info"]["total_layer"],
+        "bed":s["heater_bed"],"tools":hotends,"head":s["toolhead"],"motion":s["motion_report"],"speed":s["gcode_move"]["speed_factor"],"model":meta,
         "filament":s["print_task_config"]}),
     )
 }
@@ -323,6 +355,22 @@ pub fn query(root: &Path, host: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn job_stays_current_after_landing_on_complete_but_resets_for_a_reprint() {
+        let data = json!({"eventtime": 500.});
+        let prior = json!({"job": "one", "source": "synthetic.gcode", "job_state": "printing", "job_duration": 30.});
+        let complete = json!({"state": "complete", "total_duration": 44.});
+        assert_eq!(
+            job_id(&data, &complete, "synthetic.gcode", Some(&prior)),
+            "one"
+        );
+        let restart = json!({"state": "printing", "total_duration": 2.});
+        assert_ne!(
+            job_id(&data, &restart, "synthetic.gcode", Some(&prior)),
+            "one"
+        );
+    }
 
     #[test]
     fn documented_endpoints_only() {
@@ -361,7 +409,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let prefs = known();
         let host = prefs[0]["host"].as_str().unwrap();
-        let s = query(dir.path(), host).unwrap();
+        let s = query(dir.path(), host, None).unwrap();
 
         println!(
             "Status {}, progress {}, layer {}/{}, {} hotends, preview {}",
